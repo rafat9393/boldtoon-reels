@@ -1,0 +1,26 @@
+# Generated images, layered documents, projects, frames, audio and renders stay out of Git: they live in the video
+# folder and the character library (WORKFLOW.md §2)
+*.mp4
+*.mov
+*.webm
+*.gif
+*.png
+*.jpg
+*.jpeg
+*.wav
+*.mp3
+*.aac
+*.m4a
+*.flac
+*.fcproj
+node_modules/
+__pycache__/
+*.pyc
+.DS_Store
+.env
+.env.*
+*.pcraft
+*.psd
+*.psb
+*.ecproj
+*.ecprojx
