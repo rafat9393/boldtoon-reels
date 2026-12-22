@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Check the script (stage 01, before gate 1, without --scenes) and the scene descriptions (stage 02, before gate 2): WORKFLOW.md §3 and
-skills/script-and-scenes/SKILL.md §2.
+skills/script/SKILL.md §2.
 The summary, the script and the report stay outside the repository (in the video folder). Standard library only, so it
 also runs in a plain Python sandbox (Gemini web code execution) from this one file.
 
@@ -17,14 +17,14 @@ FAIL (binding, exit code 1):
   marks       harakat or tanween (only a selective shadda stays), Eastern digits, Latin , ; ? in an Arabic line,
               "..." quotes instead of « », more than one {keyword} in a line, a {keyword} in a line with Latin letters or
               digits (tools/text_cards.py cannot colour it)
-  length      a line over 12 words (about 4 s spoken): split it into lines that each stand alone (SKILL.md S22)
+  length      a line over 12 words (about 4 s spoken): split it into lines that each stand alone (skills/script/SKILL.md S22)
   hedges      the summary's cautious words (قد، احتمال، خطر، تشير، نحو…) under half as many in the script, unless the
-              plan's «التحفظات المتروكة» line says which were left out and why (SKILL.md S17)
-  number      a number (0–9 or ٠–٩) that is not in the summary: no exception (SKILL.md S3). A number the summary writes
+              plan's «التحفظات المتروكة» line says which were left out and why (skills/script/SKILL.md S17)
+  number      a number (0–9 or ٠–٩) that is not in the summary: no exception (skills/script/SKILL.md S3). A number the summary writes
               in Arabic words («خمسة»، «خمسة وعشرون»، «ثلاثة آلاف»، «سبع ساعات ونصف») counts as in the summary, because the
               screen writes numbers as digits (rules/ARABIC-TEXT.md §4). Facts without numbers are checked by reading
   ids         a malformed or repeated line id, an unknown size token or line type, an unclosed {keyword}
-  total       the whole script outside 180–210 words (SKILL.md S19); counted here, never estimated
+  total       the whole script outside 180–210 words (skills/script/SKILL.md S19); counted here, never estimated
   scenes      a line in no scene or in two, a reel outside 60–90 seconds by the scene table (rules/REELS-FORMAT.md §1;
               the lengths come from Rafat's voice, recorded after gate 1: tools/voice_check.py --scenes checks them, stage 02)
   system      the scene file without the reel's visual system (rules/DESIGN.md §1): a filled «النظام المختار» line (the
@@ -53,16 +53,16 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parent.parent
 N = 5                                   # shared run length that counts as copying
 TOKENS = ("t-display", "t-quote", "t-body", "t-label", "t-min")   # rules/ARABIC-TEXT.md §3: size only, no word cap
-# Hedges and qualifiers that the summary may carry (SKILL.md S17): the script keeps each claim as cautious as its source.
+# Hedges and qualifiers that the summary may carry (skills/script/SKILL.md S17): the script keeps each claim as cautious as its source.
 HEDGES = ("قد", "ربما", "يحتمل", "احتمال", "يُحتمل", "خطر", "يرجح", "يُرجَّح", "يرجّح", "غالبا", "غالبًا", "أحيانا", "أحيانًا",
           "نحو", "حوالي", "تقريبا", "تقريبًا", "يبدو", "تشير", "يشير", "يرتبط", "مرتبط", "بعض", "معظم", "أغلب", "أكثر من", "أقل من")
 TYPES = {"نص", "اقتباس"}
 VIDEO_MIN, VIDEO_MAX = 60, 90                       # rules/REELS-FORMAT.md §1
 TYPE_S = 0.8          # rules/ARABIC-TEXT.md §6: a line is typed in 0.8 s at most, from the start of its spoken cue
-# SKILL.md S19 (Rafat, 2026-12-20): the whole script is 180-210 words, the room a fast voice-over has in a 60-90 s reel
+# skills/script/SKILL.md S19 (Rafat, 2026-12-20): the whole script is 180-210 words, the room a fast voice-over has in a 60-90 s reel
 # (180 words at 180 a minute is 60 s; 210 words fit within 90 s because Rafat trims breaths and pauses from his recording).
 WORDS_MIN, WORDS_MAX = 180, 210
-LINE_WORDS_MAX = 12    # SKILL.md S22: about 4 s of fast speech; a longer line is split into lines that each stand alone
+LINE_WORDS_MAX = 12    # skills/script/SKILL.md S22: about 4 s of fast speech; a longer line is split into lines that each stand alone
 
 HARAKAT = re.compile("[\u064e\u064f\u0650\u0652\u0670]")   # fatha, damma, kasra, sukun, dagger alef
 TANWEEN = re.compile("[\u064b\u064c\u064d]")
@@ -351,7 +351,7 @@ def stage_cards(text, scenes, F, report, cast=None):
 
 
 def main():
-    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("--source", required=True)
     ap.add_argument("--script", required=True)
     ap.add_argument("--scenes")
@@ -390,7 +390,7 @@ def main():
         if raw_line.count("{") != raw_line.count("}"):
             F("ids", f"{lid}: an unclosed {{keyword}} mark")
         if raw_line.count("{") > 1:
-            F("marks", f"{lid}: more than one {{keyword}}; one keyword per line (SKILL.md S8)")
+            F("marks", f"{lid}: more than one {{keyword}}; one keyword per line (skills/script/SKILL.md S8)")
         if "{" in raw_line and re.search(r"[A-Za-z0-9\u0660-\u0669]", raw_line):
             F("marks", f"{lid}: a {{keyword}} in a line with Latin letters or digits: text_cards.py cannot colour it; "
                        "keep the keyword to a line without them, or leave this line without one")
@@ -409,7 +409,7 @@ def main():
         info[lid] = n
         if n > LINE_WORDS_MAX:
             F("length", f"{lid}: {n} words, about {n / 3:.0f} s spoken; a line has {LINE_WORDS_MAX} words at most: split it into "
-                        "lines that each stand alone (SKILL.md S22)")
+                        "lines that each stand alone (skills/script/SKILL.md S22)")
         if HARAKAT.search(line):
             F("marks", f"{lid}: harakat on screen (rules/ARABIC-TEXT.md §4)")
         if TANWEEN.search(line):
@@ -419,7 +419,7 @@ def main():
         if re.search("[\u0600-\u06ff]", line) and LATIN_PUNCT.search(line):
             F("marks", f"{lid}: Latin , ; ? in an Arabic line; use ، ؛ ؟")
         if '"' in line:
-            F("marks", f"{lid}: \" \" quotation marks; use « » (SKILL.md S8)")
+            F("marks", f"{lid}: \" \" quotation marks; use « » (skills/script/SKILL.md S8)")
         for num in re.findall(r"\d+(?:\.\d+)?", western(line)):
             if num not in src_numbers:
                 F("number", f"{lid}: {num} is not in the summary; every number comes from the txt alone")
@@ -433,9 +433,9 @@ def main():
     report.append(f"words: {total_words} (the script is {WORDS_MIN}–{WORDS_MAX} words)")
     report.append(f"lines: {len(order)}   (timing comes from Rafat's voice-over and timing file, recorded after gate 1: no estimate here)")
     if not WORDS_MIN <= total_words <= WORDS_MAX:
-        F("total", f"the script has {total_words} words; a reel script is {WORDS_MIN}–{WORDS_MAX} words (SKILL.md S19)")
+        F("total", f"the script has {total_words} words; a reel script is {WORDS_MIN}–{WORDS_MAX} words (skills/script/SKILL.md S19)")
     report.append(f"declared names left out of the copy check: {len(names)}")
-    # hedges: the summary's cautious words, against the script's (SKILL.md S17)
+    # hedges: the summary's cautious words, against the script's (skills/script/SKILL.md S17)
     def hedge_re(h):
         return re.compile(r"(?:^|(?<=[\s،؛.«(]))[وفبل]?(?:ال)?" + re.escape(h) + r"(?=$|[\s،؛.»):؟])")
     def hedge_count(t):
@@ -450,7 +450,7 @@ def main():
             report.append(f"hedges left out, and why (script §2): {dropped}")
         else:
             F("hedges", f"the summary has {hs} hedges and the script {hl}: keep each claim's caution in its line, or write in "
-                        "the plan's «التحفظات المتروكة» line which were left out and why (SKILL.md S17)")
+                        "the plan's «التحفظات المتروكة» line which were left out and why (skills/script/SKILL.md S17)")
 
     if a.scenes:
         srows = [cells(r) for r in Path(a.scenes).read_text(encoding="utf-8").splitlines() if r.strip().startswith("|")]
@@ -498,7 +498,8 @@ def main():
     out = ["# Script check", "", *report, "", f"Result: {'FAIL' if fails else 'PASS'} ({len(fails)} fail)", ""]
     out += fails
     text = "\n".join(out) + "\n"
-    print(text)
+    # on screen: the numbers, the result and every FAIL; the per-scene tables stay in the report file
+    print("\n".join(l for l in text.splitlines() if l.strip() and not (a.out and l.startswith(("|", "# ")))))
     if a.out:
         Path(a.out).parent.mkdir(parents=True, exist_ok=True)
         Path(a.out).write_text(text, encoding="utf-8")

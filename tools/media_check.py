@@ -1,11 +1,15 @@
 #!/usr/bin/env python3
 """Check what leaves EffectCraft (a scene's PNG sequence) and what leaves FilmCraft (the reel), by the numbers.
 
+  python3 tools/media_check.py scene <video> S03 [--allow static --why "..."]
   python3 tools/media_check.py seq <video>/scenes/S03/frames --frames 270 [--size 1080x1920] [--out <qa folder>]
   python3 tools/media_check.py video <video>/renders/reel-v1.mp4 [--scenes <video>/script/scenes-v2.md] [--timings <video>/voice/timings.json] [--out <qa folder>]
   python3 tools/media_check.py preview <video> --out <video>/renders/preview-v1.mp4 [--scenes S01,S02] [--scale 0.5]
 
-seq   (stages 06 and 07, skills/effectcraft-scenes/SKILL.md §7): the frame count, numbering without gaps, one size, and
+scene (stages 06 and 07, skills/effectcraft-scenes/SKILL.md §7): seq and preview for one scene in one command, with what
+      they need taken from the video folder: the frame count and the scene's place in the voice from voice/timings.json,
+      the call log scenes/S<nn>/effectcraft-calls.jsonl, Rafat's voice, and the output in scenes/S<nn>/qa/.
+seq   (called by scene; alone for an overlay with --alpha): the frame count, numbering without gaps, one size, and
       frozen (more than --freeze identical frames in a row: a moving hold is never frozen). --alpha: an overlay layer
       exported with channels rgba has transparent pixels and something drawn (a glow or a shadow that never reaches full
       opacity passes). Unless --alpha, also the look of the scene (rules/DESIGN.md §7), each a FAIL:
@@ -30,8 +34,8 @@ seq   (stages 06 and 07, skills/effectcraft-scenes/SKILL.md §7): the frame coun
       (a scene is built from several layered elements that move on their own, rules/DESIGN.md §2). Only commands that
       ran count: a failed call counts nothing, and a failed batch counts nothing (EffectCraft rolls a batch back when a
       step fails) unless it was sent with atomic false, where the steps before the failed one count.
-      Writes contact.png: 8 frames spread over the sequence, on a dark and a light surface.
-video (stage 08, rules/REELS-FORMAT.md §1 and §5): 1080×1920, 30 fps, 60–90 s, H.264 yuv420p, bt709 where tagged,
+      Writes contact.png: 16 moments of the scene with their times (--alpha: 8, on a dark and on a light surface).
+video (stage 08, rules/REELS-FORMAT.md §1): 1080×1920, 30 fps, 60–90 s, H.264 yuv420p, bt709 where tagged,
       an AAC audio stream (music and sound effects), integrated loudness -14 LUFS ±1 and true peak ≤ -1 dBTP. Writes contact.png:
       a frame every 5 s with the safe area of rules/REELS-FORMAT.md §2 drawn over it.
       --scenes (the approved scene table) or --timings (voice/timings.json, which wins when both are given): the scene
@@ -55,6 +59,10 @@ import subprocess
 import sys
 import tempfile
 from pathlib import Path
+
+if __name__ == "__main__":     # Pillow and numpy live in the tools' venv (tools/install_tools.sh)
+    import venv_python
+    venv_python.use()
 
 from PIL import Image, ImageDraw, ImageFilter
 
@@ -247,7 +255,14 @@ def out_dir(a, default: Path) -> Path:
 
 
 def cmd_seq(a):
+    sys.exit(1 if seq_check(a) else 0)
+
+
+def seq_check(a) -> list[str]:
+    """The checks of one PNG sequence, printed and written to seq-check.txt; returns the FAIL lines."""
     d = Path(a.dir).expanduser()
+    if not d.is_dir():
+        sys.exit(f"media_check: no folder {d}")
     files = sorted((p for p in d.iterdir() if p.suffix.lower() == ".png"), key=frame_key)
     fails, notes = [], []
     if not files:
@@ -318,7 +333,10 @@ def cmd_seq(a):
             notes.append(f"ALLOWED {key} ({a.why}): {msg}")
         else:
             fails.append(f"FAIL {key}: {msg}")
-    if a.calls:
+    if a.calls and not Path(a.calls).expanduser().is_file():
+        fails.append(f"FAIL elements: no call log at {a.calls}: it proves the scene was built in EffectCraft, layer by "
+                     "layer (WORKFLOW.md §3.2)")
+    elif a.calls:
         layers, gen, keyed = effectcraft_build(Path(a.calls).expanduser())
         if not layers:
             fails.append("FAIL elements: the call log imports none of the scene's redrawn layers (scenes/S<nn>/layers/ "
@@ -330,15 +348,21 @@ def cmd_seq(a):
             fails.append(f"FAIL elements: {len(keyed)} layer(s) get keyframes or puppet pins ({', '.join(sorted(keyed)) or 'none'}); "
                          "a scene is built from several elements that move on their own (rules/DESIGN.md §2)")
     o = out_dir(a, d.parent / "qa")
-    picks = [files[round(i * (len(files) - 1) / 7)] for i in range(8)] if len(files) >= 8 else files
     tw, th = want[0] // 6, want[1] // 6
-    sheet = Image.new("RGB", (len(picks) * (tw + 10) + 10, 2 * (th + 10) + 10), "#1A1225")
-    for i, p in enumerate(picks):
-        im = Image.open(p).convert("RGBA").resize((tw, th), Image.LANCZOS)
-        for row, col in enumerate(("#241A3A", "#EFE6D8")):  # a dark and a light check surface
-            bg = Image.new("RGBA", (tw, th), col)
-            bg.alpha_composite(im)
-            sheet.paste(bg.convert("RGB"), (10 + i * (tw + 10), 10 + row * (th + 10)))
+    if a.alpha:     # the same 8 frames on a dark and on a light surface
+        n = min(8, len(files))
+        cells = [(i, r, round(i * (len(files) - 1) / max(1, n - 1)), col) for r, col in enumerate(("#241A3A", "#EFE6D8")) for i in range(n)]
+    else:           # 16 moments of the scene, in order
+        n = min(16, len(files))
+        cells = [(i % 8, i // 8, round(i * (len(files) - 1) / max(1, n - 1)), "#241A3A") for i in range(n)]
+    sheet = Image.new("RGB", (8 * (tw + 10) + 10, 2 * (th + 26) + 10), "#1A1225")
+    dr = ImageDraw.Draw(sheet)
+    for c, r, k, col in cells:
+        bg = Image.new("RGBA", (tw, th), col)
+        bg.alpha_composite(Image.open(files[k]).convert("RGBA").resize((tw, th), Image.LANCZOS))
+        x, y = 10 + c * (tw + 10), 10 + r * (th + 26)
+        sheet.paste(bg.convert("RGB"), (x, y))
+        dr.text((x, y + th + 4), f"{k / 30:.2f} s", fill="#FFFDF9")
     sheet.save(o / "contact.png")
     rep = [f"frames: {len(files)} in {d}", f"modes: {sorted(modes)}  alpha range: {lo}–{hi}"]
     if look:
@@ -350,6 +374,27 @@ def cmd_seq(a):
            f"contact sheet: {o / 'contact.png'}", f"Result: {'FAIL' if fails else 'PASS'} ({len(fails)} fail)"]
     print("\n".join(rep))
     (o / "seq-check.txt").write_text("\n".join(rep) + "\n", encoding="utf-8")
+    return fails
+
+
+def cmd_scene(a):
+    from brief import FPS, load_timings, span
+    video = Path(a.video).expanduser().resolve()
+    timings = load_timings(video)
+    sp = span(timings, a.scene)
+    if sp is None:
+        sys.exit(f"media_check: {a.scene} has no times in voice/timings.json: run voice_check.py with --scenes")
+    folder = video / "scenes" / a.scene
+    audio = Path((timings.get("audio") or {}).get("file") or "")
+    if not audio.is_file():
+        audio = video / "voice" / audio.name       # the folder was moved or made again
+    if not audio.is_file():
+        sys.exit(f"media_check: Rafat's voice is not at {audio}")
+    fails = seq_check(argparse.Namespace(dir=str(folder / "frames"), frames=sp[1] - sp[0], size="1080x1920", alpha=False,
+                                         freeze=15, out=str(folder / "qa"), allow=a.allow, why=a.why,
+                                         calls=a.calls or str(folder / "effectcraft-calls.jsonl")))
+    cmd_preview(argparse.Namespace(video=str(video), out=str(folder / "qa" / "preview.mp4"), scenes=a.scene, scale=0.5,
+                                   audio=str(audio), audio_start=sp[0] / FPS))
     sys.exit(1 if fails else 0)
 
 
@@ -441,7 +486,7 @@ def cmd_video(a):
             fails.append("FAIL loudness: ffmpeg gave no reading, so the loudness is unmeasured")
         else:
             if abs(lufs + 14) > 1:
-                fails.append(f"FAIL loudness: {lufs} LUFS integrated, the target is -14 ±1 (stages/08-filmcraft/STAGE.md)")
+                fails.append(f"FAIL loudness: {lufs} LUFS integrated, the target is -14 ±1 (rules/REELS-FORMAT.md §1)")
             if peak is not None and peak > -1:
                 fails.append(f"FAIL true peak: {peak} dBFS, keep it at -1 or below")
     else:
@@ -517,24 +562,29 @@ def cmd_preview(a):
 
 
 def main():
-    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     sub = ap.add_subparsers(dest="cmd", required=True)
-    p = sub.add_parser("seq")
+    allow = argparse.ArgumentParser(add_help=False)
+    allow.add_argument("--allow", action="append", choices=["frozen", "flat", "empty", "static", "all-on", "no-change"],
+                       help="pass one check the scene card gives a reason for; needs --why")
+    allow.add_argument("--why", help="the scene card's reason for --allow")
+    p = sub.add_parser("scene", parents=[allow], help="one scene: its frames, its failure limits and its preview with the voice")
+    p.add_argument("video"); p.add_argument("scene")
+    p.add_argument("--calls", help="the EffectCraft call log, when it is not scenes/S<nn>/effectcraft-calls.jsonl")
+    p.set_defaults(fn=cmd_scene)
+    p = sub.add_parser("seq", parents=[allow], help="a PNG sequence alone")
     p.add_argument("dir"); p.add_argument("--frames", type=int); p.add_argument("--size", default="1080x1920")
     p.add_argument("--alpha", action="store_true", help="an overlay layer: RGBA with transparent pixels and something drawn")
     p.add_argument("--freeze", type=int, default=15); p.add_argument("--out")
-    p.add_argument("--allow", action="append", choices=["frozen", "flat", "empty", "static", "all-on", "no-change"],
-                   help="pass one check the scene card gives a reason for; needs --why")
-    p.add_argument("--why", help="the scene card's reason for --allow")
     p.add_argument("--calls", help="the scene's EffectCraft call log: FAIL with no redrawn layers imported, a generated "
                    "image imported, or under 2 animated layers")
     p.set_defaults(fn=cmd_seq)
-    p = sub.add_parser("video")
+    p = sub.add_parser("video", help="the exported reel")
     p.add_argument("file"); p.add_argument("--out")
     p.add_argument("--scenes", help="the approved scene table: the scene lengths add up to the reel's length")
     p.add_argument("--timings", help="voice/timings.json: scene starts from Rafat's voice (wins over --scenes)")
     p.set_defaults(fn=cmd_video)
-    p = sub.add_parser("preview")
+    p = sub.add_parser("preview", help="the scenes one after another with the voice, for review")
     p.add_argument("video", help="the video folder (scenes/S<nn>/frames inside it)")
     p.add_argument("--out", required=True); p.add_argument("--scenes", help="comma-separated, default every scene in order")
     p.add_argument("--scale", type=float, default=0.5)

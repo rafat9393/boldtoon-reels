@@ -37,6 +37,10 @@ import re
 import sys
 from pathlib import Path
 
+if __name__ == "__main__":     # Pillow and numpy live in the tools' venv (tools/install_tools.sh)
+    import venv_python
+    venv_python.use()
+
 from PIL import Image, ImageDraw, ImageFilter, ImageFont, features
 
 REPO = Path(__file__).resolve().parent.parent
@@ -244,7 +248,7 @@ def seam_columns(alpha, run=3, thr=235):
 
 
 def main():
-    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("--script", required=True)
     ap.add_argument("--fonts", required=True)
     ap.add_argument("--out", required=True)

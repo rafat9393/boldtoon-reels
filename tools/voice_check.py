@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Read Rafat's voice-over (his own recording of the approved script) and his text-timing file, match every timed cue to
-a script line, and work out when each line and each scene starts and ends (stage 02, stages/02-scenes/STAGE.md §0).
+a script line, and work out when each line and each scene starts and ends (stage 02, stages/02-scenes/STAGE.md §1).
 Rafat records right after gate 1 (his decision, 2026-12-22), so the scenes are planned on his real timings.
 
   # start of stage 02, before the scenes: the lines' times
@@ -142,7 +142,7 @@ def audio_length(path: Path) -> float | None:
 
 
 def main():
-    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("--script", required=True); ap.add_argument("--scenes", help="the scenes file: each scene's length from the voice, against its seconds there")
     ap.add_argument("--audio", required=True); ap.add_argument("--timings", required=True); ap.add_argument("--out", required=True)
     a = ap.parse_args()
@@ -227,7 +227,7 @@ def main():
             off = None
         if off is None or off > 0.05:
             F(f"{sid}: the scenes file gives {declared or 'no length'} s, the voice gives {en - st:.2f} s: write the voice's "
-              "length in the scene table (the scenes follow Rafat's timing, stages/02-scenes/STAGE.md §0)")
+              "length in the scene table (the scenes follow Rafat's timing, stages/02-scenes/STAGE.md §1)")
 
     out = Path(a.out); out.mkdir(parents=True, exist_ok=True)
     data = {"audio": {"file": str(Path(a.audio)), "length": round(length, 3)},
@@ -239,7 +239,7 @@ def main():
     result = "FAIL" if fails else "PASS"
     text = "\n".join(report + ["", f"Result: {result} ({len(fails)} fail)", ""] + fails) + "\n"
     (out / "voice-check.txt").write_text(text, encoding="utf-8")
-    print(text)
+    print("\n".join(l for l in text.splitlines() if l.strip()))
     sys.exit(1 if fails else 0)
 
 

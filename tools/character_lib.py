@@ -52,6 +52,10 @@ import sys
 import time
 from pathlib import Path
 
+if __name__ == "__main__":     # Pillow and numpy live in the tools' venv (tools/install_tools.sh)
+    import venv_python
+    venv_python.use()
+
 from PIL import Image, ImageDraw
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -236,7 +240,7 @@ def cmd_register(a):
 
 
 def main():
-    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     sub = ap.add_subparsers(dest="cmd", required=True)
     p = sub.add_parser("lookup")
     p.add_argument("words", nargs="+")
