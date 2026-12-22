@@ -37,7 +37,7 @@ FAIL (binding, exit code 1):
   cast        a character (C<nn>) in a scene card that is not in the reel's cast table (scenes-template §0.1), or a cast
               row without its library line (a library id from assets/characters.jsonl, or «جديدة»)
   staging     a scene card without its staging table (| 1.6 | E02 | | «القلق» | pop |: time, enters, leaves, with which
-              word or moment, sound), an element or a line of the scene that never enters, a time outside the scene,
+              meaning in the voice or moment, sound), an element or a line of the scene that never enters, a time outside the scene,
               or everything entering in the first 0.5 s, or a scene over 4 s where nothing leaves or turns before its
               end (rules/DESIGN.md §4)
 There are no warnings (Rafat, 2026-12-21): a measure either fails or is not made. No reading-time formula: every reel
