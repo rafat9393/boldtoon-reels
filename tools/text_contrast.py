@@ -26,6 +26,10 @@ import re
 import sys
 from pathlib import Path
 
+if __name__ == "__main__":     # Pillow and numpy live in the tools' venv (tools/install_tools.sh)
+    import venv_python
+    venv_python.use()
+
 from PIL import Image, ImageChops, ImageFilter
 
 
@@ -87,7 +91,7 @@ def worst(im: Image.Image, box, colour, mask: Image.Image | None = None) -> tupl
 
 
 def main():
-    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("frame")
     ap.add_argument("--ink", required=True)
     ap.add_argument("--accent", required=True)

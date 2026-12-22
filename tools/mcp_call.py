@@ -23,6 +23,9 @@ Standard library only, Python 3.9+, Linux or macOS (Unix socket).
     python3 mcp_call.py start --name fx --dir <video>/tmp/mcp --log <video>/scenes/S03/effectcraft-calls.jsonl \
         --images <video>/scenes/S03/renders --server "effectcraft-cli mcp --headless --automation-read-root ... --automation-write-root ..."
     python3 mcp_call.py call --name fx --dir <video>/tmp/mcp TOOL '{"key": "value"}'
+    # an edit and the look at it in one command: after an edit that worked, one read-only render (render_frame, or
+    # render_preview in PhotoCraft) with these arguments, saved and logged as a call of its own
+    python3 mcp_call.py call --name fx --dir <video>/tmp/mcp TOOL '{...}' --look '{"times": [0.8, 1.2], "max_side": 960}'
     python3 mcp_call.py tools --name fx --dir <video>/tmp/mcp
     python3 mcp_call.py stop --name fx --dir <video>/tmp/mcp
 
@@ -341,11 +344,18 @@ def serve(a) -> int:
             if op == "stop":
                 threading.Thread(target=server.shutdown, daemon=True).start()
                 return {"ok": True}
-            if op != "call":
+            if op not in ("call", "look"):
                 return {"ok": False, "error": f"unknown op {op}"}
             now, stamp = time.monotonic(), time.strftime("%Y-%m-%d %H:%M:%S")
             gap = now - state["last_end"]
-            if state["calls"] and gap < a.min_gap:
+            if op == "look":       # the picture of the edit just made: a render, which changes nothing
+                if not state.get("render"):
+                    names = sess.list_tools()
+                    state["render"] = next((t for t in ("render_frame", "render_preview") if t in names), None)
+                if not state["render"]:
+                    return {"ok": False, "error": "this server has no render_frame or render_preview"}
+                req = {**req, "tool": state["render"]}
+            elif state["calls"] and gap < a.min_gap:
                 write_log({"time": stamp, "event": "refused", "tool": req.get("tool"), "arguments": req.get("arguments"),
                            "reason": f"{gap:.2f} s after the previous call; calls are written live, one at a time"})
                 return {"ok": False, "error": f"refused: {gap:.2f} s after the previous call (minimum {a.min_gap} s). "
@@ -429,6 +439,29 @@ def ask(a, req: dict) -> dict:
     return json.loads(buf or b"{}")
 
 
+def print_call(out: dict) -> None:
+    """One answer, whole (see «What a call prints» above)."""
+    if out.get("error"):
+        print(out["error"], file=sys.stderr)
+        return
+    failed = out.get("isError") or out.get("partial")
+    flags = flagged(out)
+    head = ("FAIL " if failed else "ok ") + f"#{out.get('n')} {out.get('tool')}" \
+        + (f" -> {', '.join(out['images'])}" if out.get("images") else "") + (f" ({', '.join(flags)})" if flags else "")
+    for gap in out.get("partial", []):   # the tool said ok, but its output is not whole
+        head += f"\nFAIL partial: {gap}"
+    text = out.get("text") or ""
+    line = one_line(text)
+    if line is not None:     # JSON: the whole answer on one line
+        print(f"{head}: {line}")
+    elif text.strip() and "\n" not in text.strip() and not out.get("partial"):
+        print(f"{head}: {text.strip()}")
+    else:                    # not JSON over several lines, or nothing: as the tool gave it
+        print(head)
+        if text:
+            print(text)
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -453,6 +486,7 @@ def main() -> int:
     k.add_argument("tool")
     k.add_argument("arguments", nargs="?", default="{}", help="a JSON object written inline (no file, no stdin)")
     k.add_argument("--images", help="folder for this call's image blocks")
+    k.add_argument("--look", help="after an edit that worked, one render with these JSON arguments, in the same command")
     w = sub.add_parser("show", help="print an earlier answer whole from the call log, by its entry number")
     w.add_argument("--log", required=True, help="the session's call log")
     w.add_argument("number", type=int, help="the entry number, as after # in the call's first line")
@@ -495,10 +529,14 @@ def main() -> int:
             if a.arguments.startswith("@") or a.arguments == "-":
                 raise ValueError("arguments are written inline as JSON, not read from a file or stdin")
             args = json.loads(a.arguments)
-            if not isinstance(args, dict):
+            look = json.loads(a.look) if a.look else None
+            if not isinstance(args, dict) or not (look is None or isinstance(look, dict)):
                 raise ValueError("arguments must be a JSON object")
-            out = ask(a, {"op": "call", "tool": a.tool, "arguments": args,
-                          "images": str(Path(a.images).resolve()) if a.images else None})
+            folder = str(Path(a.images).resolve()) if a.images else None
+            out = ask(a, {"op": "call", "tool": a.tool, "arguments": args, "images": folder})
+            if look is not None and out.get("ok"):
+                print_call(out)
+                out = ask(a, {"op": "look", "arguments": look, "images": folder})
         else:
             out = ask(a, {"op": a.cmd})
     except (ValueError, json.JSONDecodeError) as exc:
@@ -511,25 +549,7 @@ def main() -> int:
     if a.cmd == "tools":
         print("\n".join(out.get("tools", [])))
     elif a.cmd == "call":
-        if out.get("error"):
-            print(out["error"], file=sys.stderr)
-        else:
-            failed = out.get("isError") or out.get("partial")
-            flags = flagged(out)
-            head = ("FAIL " if failed else "ok ") + f"#{out.get('n')} {a.tool}" \
-                + (f" -> {', '.join(out['images'])}" if out.get("images") else "") + (f" ({', '.join(flags)})" if flags else "")
-            for gap in out.get("partial", []):   # the tool said ok, but its output is not whole
-                head += f"\nFAIL partial: {gap}"
-            text = out.get("text") or ""
-            line = one_line(text)
-            if line is not None:     # JSON: the whole answer on one line
-                print(f"{head}: {line}")
-            elif text.strip() and "\n" not in text.strip() and not out.get("partial"):
-                print(f"{head}: {text.strip()}")
-            else:                    # not JSON over several lines, or nothing: as the tool gave it
-                print(head)
-                if text:
-                    print(text)
+        print_call(out)
     else:
         print("ok" if out.get("ok") else out.get("error", "failed"))
     return 0 if out.get("ok") else 1

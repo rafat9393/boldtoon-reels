@@ -3,12 +3,13 @@
 
   python3 tools/toon_check.py image <png> [<png> ...] [--aspect 9:16|any] [--outline "#1E1A2B"] [--out <report.txt>]
   python3 tools/toon_check.py sheet --images a.png b.png c.png [--labels "1,2,3"] [--distinct] --out <sheet.png>
-  python3 tools/toon_check.py pick --sheet <sheet.png> --choose 2 --why "..." --rejected "1: ...; 3: ..." --out <pick.json>
+  python3 tools/toon_check.py pick --sheet <sheet.png> --choose 2 --why "..." --rejected "1: ...; 3: ..." \
+      [--image <edited.png>] [--outline "#1E1A2B"] [--chosen <gen/chosen.png>] [--out <pick.json>]
   python3 tools/toon_check.py layers --manifest <scenes/S03/layers/layers.json> [--out <qa folder>]
 
 image   (stages 03 and 04): a generated image, for the executor to look at with numbers beside it. FAIL (exit 1) only on
         what is certain: a missing or unreadable file, and an aspect other than --aspect (default 9:16, 1% tolerance;
-        --aspect any for a character sheet). The look is reported as numbers, never judged here (rules/STYLE.md §6): the
+        --aspect any for a character sheet). The look is reported as numbers, never judged here: the
         generated image is a reference to redraw over, the outline is measured where it counts, in the redrawn layers
         (layers below), flat fills are judged by eye in the rounds, and no limit for a generated image has been set on
         a real reel. There are no
@@ -22,9 +23,11 @@ image   (stages 03 and 04): a generated image, for the executor to look at with 
                    colour is taken
 sheet   (stages 03 and 04): candidates side by side at quarter size, each with the safe area of rules/REELS-FORMAT.md §2
         drawn over it and its numbers under it, for the executor's look and for the gate. --distinct (the style board,
-        rules/DESIGN.md §8): FAIL when two images share most of their palette (two looks that differ only in a shade)
+        skills/toon-image-generation/SKILL.md §3): FAIL when two images share most of their palette (two looks that differ only in a shade)
 pick    the written decision: the chosen image, why, and why each other one lost; writes pick.json beside the sheet
-        with the chosen file's sha256. The tool never chooses.
+        with the chosen file's sha256, and prints the image's numbers (as image does, with --outline). The tool never
+        chooses. --image: the chosen candidate was then edited, and this is the edited file that counts. --chosen: save
+        it there at exactly 1080x1920 (FAIL when it is not 9:16) and write its numbers to check.txt beside it.
 layers  (stage 05, skills/photocraft-redraw/SKILL.md §6): the PNGs PhotoCraft exported for one scene (canvas-sized,
         one per layer) against their manifest and the generated reference. FAIL (exit 1):
           files    a layer in the manifest that is missing, not 1080x1920, or not RGBA
@@ -66,7 +69,11 @@ import sys
 import time
 from pathlib import Path
 
-from PIL import Image, ImageDraw, ImageFilter
+if __name__ == "__main__":     # Pillow and numpy live in the tools' venv (tools/install_tools.sh)
+    import venv_python
+    venv_python.use()
+
+from PIL import Image, ImageDraw, ImageFilter, ImageOps
 
 SAFE = (150, 220, 930, 1480)  # rules/REELS-FORMAT.md §2
 W, H = 1080, 1920
@@ -233,10 +240,11 @@ def cmd_sheet(a):
                 lines.append(f"palette distance {labels[i]}-{labels[j]}: {dist:.0f}")
                 if dist < 30:
                     fails.append(f"FAIL alike: {labels[i]} and {labels[j]} share their palette (distance {dist:.0f}, "
-                                 "at least 30): two looks that differ only in a shade (rules/DESIGN.md §8)")
+                                 "at least 30): two looks that differ only in a shade (skills/toon-image-generation/SKILL.md §3)")
     out = Path(a.out).expanduser()
     out.parent.mkdir(parents=True, exist_ok=True)
     sheet.save(out)
+    out.with_suffix(".json").write_text(json.dumps([str(p.resolve()) for p in paths], ensure_ascii=False), encoding="utf-8")
     lines.insert(0, f"sheet: {out} ({len(paths)} images)")
     finish(lines, fails, out.with_suffix(".txt"))
 
@@ -256,13 +264,32 @@ def cmd_pick(a):
     if len((a.why or "").split()) < 4 or (len(files) > 1 and len((a.rejected or "").split()) < 3):
         raise SystemExit("write why the chosen one won (--why) and why each other lost (--rejected)")
     folder = Path(a.sheet).expanduser().parent
-    chosen = next((p for p in folder.rglob(files[a.choose - 1])), None)
-    rec = {"chosen": files[a.choose - 1], "path": str(chosen) if chosen else None,
-           "sha256": sha(chosen) if chosen else None, "why": a.why, "rejected": a.rejected,
-           "candidates": files, "picked": time.strftime("%Y-%m-%d %H:%M")}
+    listed = Path(a.sheet).expanduser().with_suffix(".json")
+    known = [Path(p) for p in json.loads(listed.read_text(encoding="utf-8"))] if listed.is_file() else []
+    if a.image:
+        chosen = Path(a.image).expanduser()
+    elif len(known) == len(files):          # the very file on the sheet, not one of the same name in another version
+        chosen = known[a.choose - 1]
+    else:
+        chosen = next((p for p in folder.rglob(files[a.choose - 1])), None)
+    if chosen is None or not chosen.is_file():
+        raise SystemExit(f"pick: {chosen or files[a.choose - 1]} is not there")
+    fails, lines = image_report(chosen, "9:16" if a.chosen else "any", hex_rgb(a.outline) if a.outline else None)
+    rec = {"chosen": chosen.name, "path": str(chosen), "sha256": sha(chosen), "why": a.why, "rejected": a.rejected,
+           "candidates": files, "numbers": [l.strip() for l in lines[1:]], "picked": time.strftime("%Y-%m-%d %H:%M")}
+    if a.image:
+        rec["edited_from"] = files[a.choose - 1]
+    if a.chosen and not fails:
+        dest = Path(a.chosen).expanduser()
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        with Image.open(chosen) as im:
+            ImageOps.fit(im.convert("RGB"), (W, H), Image.LANCZOS).save(dest)
+        rec["saved"] = str(dest)
+        lines.append(f"saved: {dest} (1080x1920)")
     out = Path(a.out).expanduser() if a.out else folder / "pick.json"
     out.write_text(json.dumps(rec, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-    print(f"pick: {rec['chosen']} -> {out}")
+    lines.insert(0, f"pick: {rec['chosen']} -> {out}")
+    finish(lines, fails, Path(a.chosen).expanduser().parent / "check.txt" if a.chosen else None)
 
 
 def checker(w, h, s=24):
@@ -407,7 +434,7 @@ def cmd_layers(a):
 
 
 def main():
-    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     sub = ap.add_subparsers(dest="cmd", required=True)
     p = sub.add_parser("image")
     p.add_argument("paths", nargs="+")
@@ -426,6 +453,9 @@ def main():
     p.add_argument("--choose", type=int, required=True)
     p.add_argument("--why", required=True)
     p.add_argument("--rejected", default="")
+    p.add_argument("--image", help="the edited image that replaces the chosen candidate")
+    p.add_argument("--outline", help="the reel's outline colour (#rrggbb), for the outline numbers")
+    p.add_argument("--chosen", help="save the choice here at 1080x1920, with check.txt beside it")
     p.add_argument("--out")
     p.set_defaults(fn=cmd_pick)
     p = sub.add_parser("layers")
