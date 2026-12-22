@@ -3,7 +3,7 @@
 EffectCraft, and reused in every scene and every reel (skills/character-library/SKILL.md).
 
   python3 tools/character_lib.py lookup <words> [--registry assets/characters.jsonl]
-  python3 tools/character_lib.py check <library>/characters/<id> [--out <report.txt>]
+  python3 tools/character_lib.py check <library>/characters/<id> [--parts-only] [--out <report.txt>]
   python3 tools/character_lib.py sheet <library>/characters/<id> [--out <sheet.png>]
   python3 tools/character_lib.py register <library>/characters/<id> --drive "BOLDTOON-library/characters/<id>" \
       [--registry assets/characters.jsonl] [--reel <video-id>]
@@ -14,13 +14,18 @@ check     the character's manifest.json against its files. FAIL (exit 1):
             manifest   a missing key (id, name, version, description, style.outline.color, style.outline.width, canvas,
                        views), an id that is not lower-case latin letters, digits and dashes, or a version under 1
             parts      a view with fewer than 4 parts, a part file that is missing, not RGBA or not the canvas size, a
-                       parent that is not a part of the same view, a parent loop, or a part with a parent and no pivot
+                       parent that is not a part of the same view, a parent loop, a part with a parent and no pivot, or
+                       a pivot over 40 px from its part's pixels (a part turns at its joint, which lies on the part:
+                       skills/character-library/SKILL.md §3)
             flat       a part whose pixels are not flat fills (tools/toon_check.py, the same limit as scene layers)
             outline    a part whose edge band is under half outline-coloured (draw the outline into the part's pixels)
             faces      a view without a «neutral» expression, or an expression file missing or not RGBA
+            poses      a pose that turns a part the view lacks
             master     the layered master (.pcraft) of a view missing
-          WARN: a pivot over 40 px from its part's pixels, a part whose band is under 75% outline (a joint end under
-          another part may explain it), a pose naming a part the view lacks, no rig (.ecproj) yet, no reference sheet.
+            refs       no generated reference sheet in ref/ (the sheet the parts were redrawn over)
+            rig        no EffectCraft rig (.ecproj); --parts-only checks the parts before the rig is built
+                       (skills/character-library/SKILL.md §3) and says in its report that the rig was not checked
+          There are no warnings (Rafat, 2026-12-21): a measure either fails or is not made.
 sheet     a contact sheet: every view assembled from its parts in manifest order, each part on a checker with its
           pivot, and the head with each expression laid over it. Written beside the manifest (sheet.png).
 register  append the character's current version to the registry (one JSON line: id, name, description, version,
@@ -88,7 +93,7 @@ def cmd_check(a):
     n = tc.np()
     folder = Path(a.folder).expanduser()
     m = load(folder)
-    fails, warns, lines = [], [], [f"character: {folder}"]
+    fails, lines = [], [f"character: {folder}"]
     for key in ("id", "name", "version", "description", "canvas", "views"):
         if key not in m:
             fails.append(f"FAIL manifest: no {key}")
@@ -147,8 +152,6 @@ def cmd_check(a):
                 row += f", outline band {on:.0%}"
                 if on < tc.OUTLINE_FAIL:
                     fails.append(f"FAIL outline: {vname}/{nm}: {on:.0%} of its edge band is the outline colour")
-                elif on < tc.OUTLINE_WARN:
-                    warns.append(f"WARN outline: {vname}/{nm}: {on:.0%} of its edge band is the outline colour")
             if p.get("parent"):
                 pv = p.get("pivot")
                 if not (isinstance(pv, list) and len(pv) == 2):
@@ -157,7 +160,8 @@ def cmd_check(a):
                     ys, xs = n.where(alpha >= 128)
                     d = float(n.sqrt((xs - pv[0]) ** 2 + (ys - pv[1]) ** 2).min())
                     if d > 40:
-                        warns.append(f"WARN pivot: {vname}/{nm} pivot {pv} is {d:.0f} px from its pixels")
+                        fails.append(f"FAIL parts: {vname}/{nm} pivot {pv} is {d:.0f} px from its pixels; a part turns at "
+                                     "its joint, on the part itself")
             lines.append(row)
         faces = v.get("expressions") or {}
         if "neutral" not in faces:
@@ -172,12 +176,14 @@ def cmd_check(a):
         for pose in v.get("poses") or []:
             for part in (pose.get("rotations") or {}):
                 if part not in names:
-                    warns.append(f"WARN pose: {vname}/{pose.get('name')} turns {part!r}, which this view lacks")
-    if not m.get("rig") or not (folder / m["rig"]).is_file():
-        warns.append("WARN rig: no EffectCraft rig (.ecproj) yet (skills/character-library/SKILL.md §5)")
+                    fails.append(f"FAIL poses: {vname}/{pose.get('name')} turns {part!r}, which this view lacks")
+    if a.parts_only:
+        lines.append("rig: not checked (--parts-only); check again without it once the rig is saved")
+    elif not m.get("rig") or not (folder / m["rig"]).is_file():
+        fails.append("FAIL rig: no EffectCraft rig (.ecproj) (skills/character-library/SKILL.md §5)")
     if not any((folder / r).is_file() for r in m.get("refs") or []):
-        warns.append("WARN refs: no reference sheet in ref/ (the generated sheet the parts were redrawn over)")
-    tc.finish(lines, fails, warns, a.out or folder / "check.txt")
+        fails.append("FAIL refs: no reference sheet in ref/ (the generated sheet the parts were redrawn over)")
+    tc.finish(lines, fails, a.out or folder / "check.txt")
 
 
 def cmd_sheet(a):
@@ -244,6 +250,7 @@ def main():
     p.set_defaults(fn=cmd_lookup)
     p = sub.add_parser("check")
     p.add_argument("folder")
+    p.add_argument("--parts-only", action="store_true", help="the parts before the rig is built: the rig is not checked")
     p.add_argument("--out")
     p.set_defaults(fn=cmd_check)
     p = sub.add_parser("sheet")

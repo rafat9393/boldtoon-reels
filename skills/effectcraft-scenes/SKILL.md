@@ -14,7 +14,7 @@ EffectCraft مُركِّب حركة مفتوح المصدر من عائلة Craf
 
 **الحالة**: كل أمر هنا من وثائق EffectCraft (`docs/mcp.md` و`docs/agents.md` و`docs/photocraft-import.md` و`docs/footage.md`، ومهارته الرسمية
 `.opencode/skills/effectcraft`) ومن سجل أوامره في مصدره، الإصدار 0.27.0، قُرئت 2026-12-21، و**لم يُشغَّل بعد في هذا المشروع**. أول مشهد يعاير
-كل خطوة، وتُكتب النتيجة في `scenes/model.md`. وقبل أول نداء في كل جلسة: `get_state` ثم `list_commands {"filter": "<كلمة>", "compact": true}`
+كل خطوة، وتُكتب النتيجة في `scenes/model.md`، وما خالف هذه المهارة في ملف الحالة، قسم «ما خالف المهارات». وقبل أول نداء في كل جلسة: `get_state` ثم `list_commands {"filter": "<كلمة>", "compact": true}`
 للكلمات `import`، `prop`، `keys`، `puppet`، `layer`، `renderQueue`، ثم `describe_command` لكل أمر قبل أول استعمال. ما يعيده الإصدار المثبت يغلب ما هنا.
 
 ## 0. اقرأ قبل البدء (إلزامي)
@@ -36,11 +36,16 @@ effectcraft-cli mcp --headless --autosave --automation-read-root <video> --autom
   نداء، فلا يضيع بانقطاع الجلسة؛ ومع ذلك `save_project` بعد كل مرحلة من البناء.
 - كل مسار في أي أمر مسار مطلق داخل الجذور، وما خارجها يُرفض أو يظهر مفقودًا. `agent_folders` يقول ما يُقرأ وما يُكتب.
 - الأدوات: `get_state`، و`get_project`، و`get_comp`، و`get_layer` (شجرة خصائص الطبقة بمساراتها)، و`get_property`، و`set_property`،
-  و`add_keyframe`، و`execute_command` (أو `command_run`)، و`batch` (أوامر في خطوة تراجع واحدة، `"$1.layer"` نتيجة خطوة سابقة)، و`render_frame`
+  و`add_keyframe`، و`execute_command` (أو `command_run`)، و`batch` (أوامر في خطوة تراجع واحدة، `"$1.layer"` نتيجة خطوة سابقة؛ §2 «الدفعة»)، و`render_frame`
   و`render_preview` (`times` حتى 64 زمنًا في لوحة واحدة)، و`save_project`، و`undo`، و`history`. و`run_script` **ممنوع** (`WORKFLOW.md` §3.2).
 - **الطبقات** تُشار إليها بـ`"@<id>"` (المعرّف وحده، يُرفض إن غاب) أو باسمها الفريد؛ الرقم المجرد قد يقع على طبقة أخرى بعد حذف.
 - **الأزمنة بالثواني**: `timeBase: "comp"` في كل مفتاح، فيُكتب زمن المشهد لا زمن الطبقة. والمفاتيح تقع على شبكة الإطارات.
 - إن لم يُربط الخادم في العميل: `tools/mcp_call.py start --name fx ... --log <video>/scenes/S03/effectcraft-calls.jsonl --images <video>/scenes/S03/renders`.
+  كل رد يُطبع كاملًا في سطر واحد؛ والرد الذي فيه `errors` غير فارغة (استيراد)، أو عنصر طابور `statusLabel` فيه `Failed`، يُكتب `FAIL partial`
+  ويُقرأ فشلًا وإن نجح النداء. ورد سابق كما أعطته الأداة: `mcp_call.py show --log <السجل> <رقمه>` (`WORKFLOW.md` §3.2).
+- **الدفعة** (`batch`): ذرية في EffectCraft، فخطوة تفشل تلغي الدفعة كلها ولا يتغير شيء، والخطأ يسمّي رقم الخطوة. كل دفعة جزء بصري واحد
+  (عنصر وآباؤه، أو مفاتيح حركة واحدة)، ثم `render_preview` قبل التالية. تُصلح الخطوة الفاشلة وتُرسل الدفعة كاملة من جديد، ولا يُستعمل
+  `"atomic": false` (يبقي ما قبل الخطأ نصف بناء).
 
 ## 2. البناء
 
@@ -49,7 +54,7 @@ effectcraft-cli mcp --headless --autosave --automation-read-root <video> --autom
    من حالة آخر المشهد الذي قبله** (`rules/DESIGN.md` §4): ما يعبر إليه يوضع كما انتهى هناك، ويُقارن أول إطاره بآخر إطار الذي قبله.
 1. **الطبقات**: `execute_command {"command": "file.import", "params": {"paths": ["<video>/scenes/S03/layers/S03.pcraft"], "importAs": "composition"}}`:
    تركيب بطبقات المشهد بأسمائها وترتيبها وشفافيتها، والمجموعات تراكيب متداخلة. اقرأ رسائل التوافق في الرد: طبقة متخطاة أو تأثير غير
-   مدعوم عيب يُصلح في PhotoCraft (`skills/photocraft-redraw/SKILL.md` §5)، لا هنا.
+   مدعوم عيب يُصلح في PhotoCraft (`skills/photocraft-redraw/SKILL.md` §5)، لا هنا. والرد ينجح وفيه `errors` إن تعذر ملف: تُقرأ فشلًا.
 2. **التركيب**: `get_project` ثم `get_comp` للتركيب المستورد. اضبطه مشهدًا: `comp.settings` بالاسم `S03` و1080×1920 و30 إطارًا ومدة المشهد من
    `voice/timings.json`. وكل طبقة ساكنة ممدودة إلى آخر المشهد (`layer.timing {"layers": [...], "out": <المدة>}`). ثم `render_preview` عند 0 بجانب
    `gen/chosen.png`: المركّب نفسه بلا شخصيات.
@@ -60,7 +65,8 @@ effectcraft-cli mcp --headless --autosave --automation-read-root <video> --autom
 6. **الكاميرا**: إن تحركت الكاميرا، فطبقة فارغة لكل عمق (`layer.newNull {"name": "cam-far"}`، `cam-mid`، `cam-near`) أبٌ لطبقات ذلك العمق، وتتحرك
    القريبة أكثر من البعيدة. **النص لا يُربط بها أبدًا**. والتكبير بالكاميرا يكبّر الحد معه: لا يتجاوز 125% ولا ينزل تحت 80% (`rules/STYLE.md` §2).
 7. **تباين النص قبل النص**: `render_frame {"time": <زمن السطر>, "path": "<video>/scenes/S03/renders/contrast-L01-02.png"}` بلا بطاقات، ثم
-   `python3 tools/text_contrast.py <الإطار> --ink <لون النص> --accent <لون التمييز> --box <موضع النص>`. الفشل يغيّر موضع النص أو لونه؛ واللون الذي
+   `python3 tools/text_contrast.py <الإطار> --ink <لون النص> --accent <لون التمييز> --card <video>/text/v1/g1/L01-02.png@<x>,<y>`، و`x,y`
+   موضع طبقة البطاقة في §4 (ارتكازها في وسطها) بالمقاس الكامل؛ و`--box <موضع النص>` قبل أن تُصنع البطاقات. الفشل يغيّر موضع النص أو لونه؛ واللون الذي
    يعيده يُعطى لـ`text_cards.py --surface` إن صُنعت البطاقات من جديد.
 8. **بطاقات النص** فوق الكل (§4).
 9. **احفظ**: `save_project {"path": "<video>/scenes/S03/scene.ecproj"}`.
@@ -119,7 +125,8 @@ effectcraft-cli mcp --headless --autosave --automation-read-root <video> --autom
 (`rules/ARABIC-TEXT.md` §6):
 
 1. **الخطوات تسلسلًا**: `file.import {"paths": ["<video>/text/v1/g1/L01-02.type/01.png"], "sequence": true, "frameRate": <30 ÷ إطارات الخطوة>}`:
-   الخطوات كلها مادة واحدة تعرض خطوة في كل إطار أو أكثر، فتُكتب في 0.8 ثانية على الأكثر.
+   الخطوات كلها مادة واحدة تعرض خطوة في كل إطار أو أكثر، فتُكتب في 0.8 ثانية على الأكثر، ولا تتجاوز نهاية نطق السطر إن كان أقصر
+   (`rules/ARABIC-TEXT.md` §6).
 2. **وضعها**: `layer.addItem {"item": <المادة>, "time": <بداية نطق السطر في المشهد>, "position": [<x>, <y>]}` في موضع النص من التكوين، فوق كل الطبقات.
 3. **البطاقة بعدها**: البطاقة نفسها (`L01-02.png`) طبقة تبدأ حيث تنتهي الخطوات، في الموضع نفسه، وتبقى حتى ما بعد نهاية النطق (`layer.timing`).
    `render_preview {"times": [<قبل الكتابة>, <منتصفها>, <آخرها>, <بعدها بثانية>]}`: لا يتحرك ما كُتب، ولا قفزة بين آخر خطوة والبطاقة.
@@ -148,17 +155,17 @@ effectcraft-cli mcp --headless --autosave --automation-read-root <video> --autom
 
 1. `execute_command {"command": "renderQueue.add", "params": {"comp": "S03", "format": "png", "channels": "rgb", "timeSpan": "comp",
    "output": "<video>/scenes/S03/frames/S03_[#####].png"}}`، ثم `execute_command {"command": "renderQueue.render", "params": {"wait": true}}`. اقرأ
-   نتيجة كل عنصر في الطابور: عنصر فاشل (مادة مفقودة أو خارج الجذور) عيب يمنع التسليم، ولا يُستعمل `allowMissing`.
+   نتيجة كل عنصر في الطابور: عنصر `statusLabel` فيه `Failed` (مادة مفقودة أو خارج الجذور) عيب يمنع التسليم، ولا يُستعمل `allowMissing`.
    (`"channels": "rgba"` فقط إن طلب وصف المشهد طبقة شفافة فوق مشهد آخر في FilmCraft.)
 2. `python3 tools/media_check.py seq <video>/scenes/S03/frames --frames <المدة × 30> --calls <video>/scenes/S03/effectcraft-calls.jsonl`: العدد،
-   والترقيم، والمقاس، والتجمد، ولوحة اللقطات، **وحدود الفشل** (مسطح، وفارغ، وثابت، وكل شيء ظاهر، وطبقات المشهد مستوردة، وعنصران يتحركان، ولا
-   صورة مولّدة في المشهد)، وتنبيه «بلا تحول» (`rules/DESIGN.md` §7). التقرير يكتب لحظات الدخول (+) والخروج (−) التي رآها، فتُقارن بتسلسل الظهور.
-   فشل واحد يعيد المشهد إلى الجولات، إلا إن كتبت بطاقته سببًا لتسطح أو سكون أو فراغ مقصود، فيمر بـ`--allow <الفحص> --why "<السبب>"`.
-3. `python3 tools/media_check.py pair <video>/scenes/S02/frames <video>/scenes/S03/frames` مع المشهد الذي قبله: ينبّه ولا يُفشل.
-4. `python3 tools/media_check.py preview <video> --scenes S03 --audio <video>/voice/<الملف> --audio-start <بداية المشهد> --out <video>/scenes/S03/qa/preview.mp4`:
+   والترقيم، والمقاس، ولوحة اللقطات، **وحدود الفشل** (تجمد، ومسطح، وفارغ، وثابت، وكل شيء ظاهر، وبلا تحول، وطبقات المشهد مستوردة بأوامر
+   نُفذت، وعنصران يتحركان، ولا صورة مولّدة في المشهد) (`rules/DESIGN.md` §7). لا تنبيهات: كل ما يقيسه إما يمر أو يفشل. التقرير يكتب لحظات
+   الدخول (+) والخروج (−) التي رآها، فتُقارن بتسلسل الظهور. فشل واحد يعيد المشهد إلى الجولات، إلا إن كتبت بطاقته سببًا لتجمد أو تسطح أو
+   سكون أو فراغ أو بقاء بلا تحول مقصود، فيمر بـ`--allow <الفحص> --why "<السبب>"` ويُكتب سطر `ALLOWED` في التقرير.
+3. `python3 tools/media_check.py preview <video> --scenes S03 --audio <video>/voice/<الملف> --audio-start <بداية المشهد> --out <video>/scenes/S03/qa/preview.mp4`:
    المشهد بنصف المقاس بصوت رافت، للمراجعة وللبوابة. وبعد آخر مشهد في المرحلة 07: `preview <video> --out <video>/renders/preview-v<k>.mp4` للمشاهد كلها.
    المعاينة ليست الريل: الريل يُجمَّع في FilmCraft (المرحلة 08).
-5. `save_project` مرة أخيرة، وسطر المشهد في «تقدم المشاهد» في الحالة.
+4. `save_project` مرة أخيرة، وسطر المشهد في «تقدم المشاهد» في الحالة.
 
 ## 8. ما لا تفعله
 

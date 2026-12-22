@@ -8,7 +8,7 @@ EffectCraft (stages 06-07) as pictures.
   python3 tools/text_cards.py --script <video>/script/script-v2.md --fonts ~/boldtoon/tools/fonts \
       --out <video>/text/v1 [--surface "#241A3A"] [--ink "#FFFDF9"] [--accent "#F6C927"] [--align center]
 
-Script rows are read as in tools/script_check.py:   | L01-03 | السطر {الكلمة} المفتاحية | t-body | نص | ... |
+Script rows are read as in tools/script_check.py, from «## 3. الاسكربت» only:   | L01-03 | السطر {الكلمة} المفتاحية | t-body | نص | ... |
   {word}   the keyword: drawn in the accent colour, same weight (rules/ARABIC-TEXT.md §6)
   //       a forced line break at a phrase boundary; otherwise a line that does not fit the safe width is broken
            in two at the most balanced word boundary, never leaving one word alone
@@ -22,7 +22,8 @@ than 24 steps FAILs (type it word by word instead), and cards.json gives each li
 
 Writes <out>/<line-id>.png (RGBA, straight alpha, trimmed with a margin), <out>/cards.json (size, token, font and its
 sha256, lines, words, box, seam columns) and <out>/sheet.png (each card on the 1080×1920 frame at 1/3 with the safe
-area of rules/REELS-FORMAT.md §2). FAIL (exit 1): a seam at a letter join (§1 of rules/ARABIC-TEXT.md), a card wider or taller than the safe area, a keyword that
+area of rules/REELS-FORMAT.md §2). FAIL (exit 1): a seam at a letter join (§1 of rules/ARABIC-TEXT.md), a card wider or taller than the safe area,
+letters touching the card's edge (cut off), a keyword that
 cannot be isolated, a font whose sha256 differs from rules/ARABIC-TEXT.md §2, ink or accent under contrast 4.5:1 on
 the surface, Pillow without raqm. The output stays outside the repository.
 """
@@ -97,9 +98,24 @@ def width(font, text):
     return (r - l) / SS
 
 
+def script_section(text):
+    """«## 3. الاسكربت» up to the next heading, as in tools/script_check.py: the check table carries line ids too."""
+    lines = text.splitlines()
+    for i, raw in enumerate(lines):
+        if re.match(r"^#{1,6}\s*3\s*\.\s*الاسكربت", raw.strip()):
+            out = []
+            for r in lines[i + 1:]:
+                if re.match(r"^#{1,6}\s", r.strip()):
+                    break
+                out.append(r)
+            return out
+    die("no «## 3. الاسكربت» heading: the script's lines are read from that section alone, as tools/script_check.py "
+        "does (stages/01-script/script-template.md)")
+
+
 def parse_rows(text):
     rows = []
-    for raw in text.splitlines():
+    for raw in script_section(text):
         s = raw.strip()
         if s.startswith("|"):
             c = [x.strip() for x in s.strip("|").split("|")]
@@ -158,7 +174,8 @@ def draw_line(font, text, ink, accent, px, frame=None):
     note = None
     m = re.search(r"\{([^}]+)\}", text)
     if m and LTR.search(plain):
-        note = "keyword not coloured: the line mixes Latin letters or digits, so word positions move (colour it by hand)"
+        note = ("keyword not coloured: the line mixes Latin letters or digits, so word positions move; mark as keyword a "
+                "line without them, or leave this line without one")
     elif m:
         before = text[: m.start()].replace("{", "").replace("}", "")
         # Arabic letters never join across a space, so the words before the keyword sit at the right edge of the line
@@ -247,7 +264,7 @@ def main():
         die("text cards stay outside the repository (WORKFLOW.md §2)")
     out.mkdir(parents=True, exist_ok=True)
     fonts_dir = Path(a.fonts).expanduser()
-    fails, warns, cards = [], [], []
+    fails, cards = [], []
     for label, col in (("ink", a.ink), ("accent", a.accent)):
         c = contrast(col, a.surface)
         if c < 4.5:
@@ -266,15 +283,17 @@ def main():
         font, fname, sha = load_font(fonts_dir, fam, wgt, px)
         n = len([w for w in row["text"].replace("//", " ").replace("{", "").replace("}", "").split() if re.search(r"\w", w)])
         lines = split_lines(font, row["text"])
-        if len(lines) > 1 and "//" not in row["text"]:
-            warns.append(f"WARN {row['id']}: broken automatically after «{lines[0].split()[-1]}»; check it is a phrase boundary, or place // yourself")
-        imgs, frames = [], []
-        for ln in lines:
-            im, note = draw_line(font, ln, a.ink, a.accent, px)
+        # one top and one bottom for every line of the card (the highest mark and the deepest tail of any line), so each
+        # line keeps its whole height and all lines sit on baselines one step apart
+        boxes = [font.getbbox(ln.replace("{", "").replace("}", ""), anchor="ra", direction="rtl", language="ar") for ln in lines]
+        top, bottom = min(b[1] for b in boxes), max(b[3] for b in boxes)
+        frames = [(b[0], top, b[2], bottom) for b in boxes]
+        imgs = []
+        for ln, fr in zip(lines, frames):
+            im, note = draw_line(font, ln, a.ink, a.accent, px, frame=fr)
             if note:
-                warns.append(f"WARN {row['id']}: {note}")
+                fails.append(f"FAIL {row['id']}: {note}")
             imgs.append(im)
-            frames.append(font.getbbox(ln.replace("{", "").replace("}", ""), anchor="ra", direction="rtl", language="ar"))
         step = round(px * lh)
         W = max(i.width for i in imgs)
         H = imgs[0].height + step * (len(imgs) - 1)
@@ -304,7 +323,11 @@ def main():
                              f"at one frame a step at most: type it word by word (rules/ARABIC-TEXT.md §6)")
             typed = {"unit": a.type, "steps": len(cuts), "dir": tdir.name, "max_frames_per_step": max(1, budget // max(1, len(cuts))),
                      "max_type_s": TYPE_MAX_S}
-        sc, low = seam_columns(card.getchannel("A"))
+        alpha = card.getchannel("A")
+        edges = [alpha.crop(b).getextrema()[1] for b in ((0, 0, W, 1), (0, H - 1, W, H), (0, 0, 1, H), (W - 1, 0, W, H))]
+        if max(edges):
+            fails.append(f"FAIL {row['id']}: letters touch the card's edge, so part of a letter or a mark is cut off")
+        sc, low = seam_columns(alpha)
         if sc:
             fails.append(f"FAIL {row['id']}: {sc} seam column(s) at letter joins, alpha down to {low} (rules/ARABIC-TEXT.md §1)")
         bbox = card.getchannel("A").getbbox()
@@ -334,7 +357,7 @@ def main():
         sheet.paste(fr.convert("RGB"), (x0, y0))
         dr.text((x0, y0 + fh + 8), f"{c['id']}  {c['token']}  {c['words']}w", fill="#FFFDF9")
     sheet.save(out / "sheet.png")
-    report = [f"cards: {len(cards)} in {out}", *fails, *warns, f"Result: {'FAIL' if fails else 'PASS'} ({len(fails)} fail, {len(warns)} warn)"]
+    report = [f"cards: {len(cards)} in {out}", *fails, f"Result: {'FAIL' if fails else 'PASS'} ({len(fails)} fail)"]
     (out / "report.txt").write_text("\n".join(report) + "\n", encoding="utf-8")
     print("\n".join(report))
     sys.exit(1 if fails else 0)

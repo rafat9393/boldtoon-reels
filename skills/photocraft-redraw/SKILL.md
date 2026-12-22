@@ -11,7 +11,7 @@ PhotoCraft محرر صور طبقي مفتوح المصدر من عائلة Craf
 **الحالة**: الأوامر هنا من وثائق PhotoCraft (`docs/mcp.md` و`book/src/automation/mcp.md`) ومن سجل أوامره في مصدره، الإصدار 0.24.6، قُرئت
 2026-12-21، و**لم تُشغَّل بعد في هذا المشروع**. قبل أول نداء في كل جلسة: `command_list {"compact": true, "filter": "<كلمة>"}` للكلمات
 `select`، `shape`، `path`، `layer`، `export`، ثم `command_list {"id": "<الأمر>"}` لكل أمر قبل أول استعمال، لمعطياته كما في الإصدار المثبت.
-ما يعيده الإصدار المثبت يغلب ما هنا، ويُكتب الفرق في `scenes/model.md` أو `notes.md`.
+ما يعيده الإصدار المثبت يغلب ما هنا، ويُكتب الفرق في ملف الحالة، قسم «ما خالف المهارات»، وما تعلّمه المشهد في `scenes/model.md` أو `notes.md`.
 
 ## 0. اقرأ قبل البدء (إلزامي)
 
@@ -33,6 +33,11 @@ photocraft-cli mcp --headless --automation-read-root <video> --automation-read-r
   و`doc_inspect` (شجرة الطبقات والتحديد والتاريخ)، و`render_preview` (`max_side` حتى 2048)، و`doc_open`، و`doc_new`، و`doc_place`،
   و`doc_save`، و`doc_export`، و`doc_export_layers`.
 - إن لم يُربط الخادم في العميل: `tools/mcp_call.py start --name pc ... --log <video>/scenes/S03/layers/photocraft-calls.jsonl --images <video>/scenes/S03/layers/renders`.
+  كل رد يُطبع كاملًا في سطر واحد، ورد دفعة فيها خطوة فاشلة يُكتب `FAIL partial` برقمها. ورد سابق كما أعطته الأداة:
+  `mcp_call.py show --log <السجل> <رقمه>` (`WORKFLOW.md` §3.2).
+- **الدفعة** (`command_batch`): ليست ذرية في PhotoCraft. تتوقف عند أول خطوة فاشلة، وما قبلها يبقى مطبقًا، والرد ناجح وفيه `completed` و`failed`
+  ونتيجة كل خطوة. كل دفعة جزء بصري واحد (شكل وحده أو طبقة واحدة)؛ بعدها اقرأ `failed` ثم `render_preview`، وإن فشلت خطوة فأكمل من الخطوة
+  الفاشلة بعد إصلاحها، ولا تُعد إرسال الدفعة كاملة (يتكرر ما نُفذ). ولا يُستعمل `"stop_on_error": false`.
 
 ## 2. المستند وطبقة المرجع
 
@@ -113,7 +118,8 @@ EffectCraft يستورد ملف `.pcraft` تركيبًا بطبقاته وأسم
    - `outline`: لون الحد وسُمكه من ورقة الأسلوب. و`reference`: `../gen/chosen.png`.
    - `characters`: لكل شخصية في المشهد معرّفها في المكتبة وإصدارها، والزاوية والتعبير والوضعية، وصندوقها `box` [x0, y0, x1, y1] في المرجع،
      وأي طبقة تقع فوقها وأيها تحتها (`skills/character-library/SKILL.md` §4).
-4. `python3 tools/toon_check.py layers --manifest <video>/scenes/S03/layers/layers.json`: بلا فشل، وكل تنبيه نُظر فيه في `qa/contact.png`.
+4. `python3 tools/toon_check.py layers --manifest <video>/scenes/S03/layers/layers.json`: بلا فشل، والأرقام التي يكتبها لكل طبقة (بعد المفصل
+   عن الشكل، والمخفي، والانزياح عن المرجع) تُقرأ بجانب `qa/contact.png`: رقم لا يطابق ما تراه يُصلح، وما يطابقه قصدًا يُكتب سببه في `notes.md`.
 
 ## 7. الجولات
 

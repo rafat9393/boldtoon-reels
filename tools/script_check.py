@@ -8,18 +8,25 @@ also runs in a plain Python sandbox (Gemini web code execution) from this one fi
       [--scenes <video>/script/scenes-v1.md] [--out <video>/script/check-v1.md]
 
 Reads the script's line table rows   | L01-07 | <line> | t-body | نص | ... |   (id, line, size token, type نص/اقتباس)
+  from the section «## 3. الاسكربت» only: the check table and the other tables of the file carry line ids too
 and its header line                  - أسماء وعناوين: <phrase>؛ <phrase>
 and the scene table rows             | S07 | <chapter> | L01-03..L01-07, L01-09 | 35 | ... |   (id, chapter, lines, seconds)
 
 FAIL (binding, exit code 1):
   copy        a run of 5 normalised words shared with the summary (quote lines and declared names left out)
-  marks       harakat other than shadda/tanween, Eastern digits, Latin , ; ? in an Arabic line
-  number      a number (0–9 or ٠–٩) that is not in the summary: no exception (SKILL.md S3).
-              Numbers written as words and facts without numbers are checked by reading, not by this tool
+  marks       harakat or tanween (only a selective shadda stays), Eastern digits, Latin , ; ? in an Arabic line,
+              "..." quotes instead of « », more than one {keyword} in a line, a {keyword} in a line with Latin letters or
+              digits (tools/text_cards.py cannot colour it)
+  length      a line over 12 words (about 4 s spoken): split it into lines that each stand alone (SKILL.md S22)
+  hedges      the summary's cautious words (قد، احتمال، خطر، تشير، نحو…) under half as many in the script, unless the
+              plan's «التحفظات المتروكة» line says which were left out and why (SKILL.md S17)
+  number      a number (0–9 or ٠–٩) that is not in the summary: no exception (SKILL.md S3). A number the summary writes
+              in Arabic words («خمسة»، «خمسة وعشرون»، «ثلاثة آلاف»، «سبع ساعات ونصف») counts as in the summary, because the
+              screen writes numbers as digits (rules/ARABIC-TEXT.md §4). Facts without numbers are checked by reading
   ids         a malformed or repeated line id, an unknown size token or line type, an unclosed {keyword}
   total       the whole script outside 180–210 words (SKILL.md S19); counted here, never estimated
   scenes      a line in no scene or in two, a reel outside 60–90 seconds by the scene table (rules/REELS-FORMAT.md §1;
-              the lengths are the executor's plan until Rafat's voice timings replace them, stage 06)
+              the lengths come from Rafat's voice, recorded after gate 1: tools/voice_check.py --scenes checks them, stage 02)
   system      the scene file without the reel's visual system (rules/DESIGN.md §1): a filled «النظام المختار» line (the
               one visual system and why) and «الهوية» line (one identity for the whole reel). The other questions in
               scenes-template §0 guide the executor and are not checked (Rafat, 2026-12-21)
@@ -31,14 +38,11 @@ FAIL (binding, exit code 1):
               row without its library line (a library id from assets/characters.jsonl, or «جديدة»)
   staging     a scene card without its staging table (| 1.6 | E02 | | «القلق» | pop |: time, enters, leaves, with which
               word or moment, sound), an element or a line of the scene that never enters, a time outside the scene,
-              or everything entering in the first 0.5 s (rules/DESIGN.md §4)
-There is no word cap per line and no reading-time formula (Rafat, 2026-12-20): every reel carries Rafat's voice-over,
-and his timing file sets when each line shows (rules/ARABIC-TEXT.md §5, tools/voice_check.py); a card fits the safe area
-(tools/text_cards.py).
-WARN (guideline, shown at the gate): hedges in the summary (قد، احتمال، خطر، تشير، نحو…) with fewer of them in the script
-(each claim keeps its source's caution, SKILL.md S17; the report lists them to check line by line), nothing leaving before the end of a scene over 4 s, no sound on any moment of
-a scene, shadda or tanween present, more than one
-{keyword} in a line, a line over 12 words (about 4 s spoken, SKILL.md S22), "..." quotes instead of « », a declared word count that differs from the counted one. {word} marks the keyword and // a forced line break
+              or everything entering in the first 0.5 s, or a scene over 4 s where nothing leaves or turns before its
+              end (rules/DESIGN.md §4)
+There are no warnings (Rafat, 2026-12-21): a measure either fails or is not made. No reading-time formula: every reel
+carries Rafat's voice-over, and his timing file sets when each line shows (rules/ARABIC-TEXT.md §5, tools/voice_check.py).
+{word} marks the keyword and // a forced line break
 (tools/text_cards.py): both are left out before counting and comparing.
 """
 import argparse
@@ -58,11 +62,10 @@ TYPE_S = 0.8          # rules/ARABIC-TEXT.md §6: a line is typed in 0.8 s at mo
 # SKILL.md S19 (Rafat, 2026-12-20): the whole script is 180-210 words, the room a fast voice-over has in a 60-90 s reel
 # (180 words at 180 a minute is 60 s; 210 words fit within 90 s because Rafat trims breaths and pauses from his recording).
 WORDS_MIN, WORDS_MAX = 180, 210
-LINE_WORDS_WARN = 12   # SKILL.md S22: about 4 s of fast speech; split a longer line into lines that each stand alone
+LINE_WORDS_MAX = 12    # SKILL.md S22: about 4 s of fast speech; a longer line is split into lines that each stand alone
 
 HARAKAT = re.compile("[\u064e\u064f\u0650\u0652\u0670]")   # fatha, damma, kasra, sukun, dagger alef
 TANWEEN = re.compile("[\u064b\u064c\u064d]")
-SHADDA = "\u0651"
 EASTERN = re.compile("[\u0660-\u0669\u06f0-\u06f9]")
 LATIN_PUNCT = re.compile(r"[,;?]")
 ID_LINE = re.compile(r"L\d{2}-\d{2}")
@@ -99,19 +102,136 @@ def cells(row):
     return [c.strip() for c in row.strip().strip("|").split("|")]
 
 
+SCRIPT_HEAD = re.compile(r"^#{1,6}\s*3\s*\.\s*الاسكربت")
+HEADING = re.compile(r"^#{1,6}\s")
+
+
+def script_section(text):
+    """The lines of «## 3. الاسكربت» up to the next heading, and whether that heading was found. The check table
+    (§4.1 of the script template) and the idea map carry line ids too, and are not script lines."""
+    rows = text.splitlines()
+    for i, raw in enumerate(rows):
+        if SCRIPT_HEAD.match(raw.strip()):
+            out = []
+            for r in rows[i + 1:]:
+                if HEADING.match(r.strip()):
+                    break
+                out.append(r)
+            return out, True
+    return rows, False
+
+
 def parse_script(text):
     lines, names = [], []
     for raw in text.splitlines():
-        s = raw.strip()
-        m = re.match(r"^[-*]\s*أسماء وعناوين\s*:(.*)$", s)
+        m = re.match(r"^[-*]\s*أسماء وعناوين\s*:(.*)$", raw.strip())
         if m:
             names += [x.strip() for x in re.split("[؛;]", m.group(1)) if x.strip() and "<" not in x]
-            continue
+    for raw in script_section(text)[0]:
+        s = raw.strip()
         if s.startswith("|"):
             c = cells(s)
             if c and re.fullmatch(r"L[\d-]+", c[0]):
                 lines.append(c)
     return lines, names
+
+
+# numbers the summary writes in words (rules/ARABIC-TEXT.md §4 writes them as digits on screen)
+def _ar(w):
+    w = re.sub("[\u064b-\u0652\u0670\u0640]", "", w)
+    return re.sub("[أإآٱ]", "ا", w).replace("ى", "ي").replace("ة", "ه")
+
+
+_STEMS = {"ثلاث": 3, "اربع": 4, "خمس": 5, "ست": 6, "سبع": 7, "ثمان": 8, "ثماني": 8, "تسع": 9}
+NUM_WORDS = {"واحد": ("unit", 1), "واحده": ("unit", 1), "اثنان": ("unit", 2), "اثنين": ("unit", 2),
+             "اثنتان": ("unit", 2), "اثنتين": ("unit", 2), "ثلاثه": ("unit", 3), "اربعه": ("unit", 4),
+             "خمسه": ("unit", 5), "سته": ("unit", 6), "سبعه": ("unit", 7), "ثمانيه": ("unit", 8), "تسعه": ("unit", 9),
+             "عشر": ("unit", 10), "عشره": ("unit", 10),
+             "احد": ("teen", 1), "احدي": ("teen", 1), "اثنا": ("teen", 2), "اثني": ("teen", 2), "اثنتا": ("teen", 2),
+             "اثنتي": ("teen", 2),
+             "مئه": ("hund", 100), "مائه": ("hund", 100), "مايه": ("hund", 100), "مئتان": ("hund", 200),
+             "مئتين": ("hund", 200), "مائتان": ("hund", 200), "مائتين": ("hund", 200),
+             "مئتي": ("hund", 200), "مائتي": ("hund", 200), "الفي": ("big2", 1000),
+             "الف": ("big", 1000), "الفا": ("big", 1000), "الفان": ("big2", 1000), "الفين": ("big2", 1000),
+             "الاف": ("big", 1000), "مليون": ("big", 10 ** 6), "مليونا": ("big", 10 ** 6), "مليونان": ("big2", 10 ** 6),
+             "مليونين": ("big2", 10 ** 6), "ملايين": ("big", 10 ** 6), "مليار": ("big", 10 ** 9),
+             "مليارا": ("big", 10 ** 9), "مليارات": ("big", 10 ** 9)}
+for _s, _v in _STEMS.items():
+    NUM_WORDS.setdefault(_s, ("unit", _v))
+    NUM_WORDS.update({_s + "ون": ("tens", _v * 10), _s + "ين": ("tens", _v * 10)})
+    NUM_WORDS.update({_s + "مئه": ("hund", _v * 100), _s + "مائه": ("hund", _v * 100)})
+NUM_WORDS.update({"عشرون": ("tens", 20), "عشرين": ("tens", 20), "ستون": ("tens", 60), "ستين": ("tens", 60),
+                  "ثمانون": ("tens", 80), "ثمانين": ("tens", 80)})
+
+
+def _num_word(tok):
+    if tok in NUM_WORDS:
+        return NUM_WORDS[tok]
+    for p in ("و", "وب", "ب", "ل", "وال", "ال", "بال", "لل"):
+        rest = tok[len(p):]
+        if tok.startswith(p) and rest in NUM_WORDS and len(rest) >= 3:
+            if "ال" in p and NUM_WORDS[rest][0] == "hund":     # «بالمئة»، «في المئة»: percent, not a hundred
+                return None
+            return NUM_WORDS[rest]
+    return None
+
+
+def spoken_numbers(text):
+    """Numbers written in Arabic words in the text, as digit strings: «خمسة وعشرون» → 25, «ثلاثة آلاف» → 3000,
+    «بين خمس وسبع» → 5 and 7, «سبع ساعات ونصف» → 7.5."""
+    toks = [_ar(w) for w in re.split(r"[^\w]+", text) if w]
+    found = set()
+    i = 0
+    while i < len(toks):
+        if not _num_word(toks[i]):
+            i += 1
+            continue
+        total, cur, j = 0, 0, i
+        while j < len(toks):
+            k = _num_word(toks[j])
+            if not k:
+                break
+            kind, v = k
+            nxt = _num_word(toks[j + 1]) if j + 1 < len(toks) else None
+            ten_next = nxt is not None and nxt == ("unit", 10)
+            if kind == "teen":
+                if not ten_next or cur % 100:
+                    break
+                cur += v + 10
+                j += 2
+                continue
+            if kind == "unit":
+                if cur % 100:                     # a unit after a unit or a tens starts a new number
+                    break
+                if ten_next and v < 10:           # خمسة عشر
+                    cur += v + 10
+                    j += 2
+                    continue
+                cur += v
+            elif kind == "tens":
+                if cur % 100 >= 10:
+                    break
+                cur += v
+            elif kind == "hund":
+                if v == 100 and 0 < cur < 10:     # ثلاث مئة
+                    cur *= 100
+                elif cur:
+                    break
+                else:
+                    cur = v
+            else:                                 # thousand, million, billion
+                total += (cur or 1) * v * (2 if kind == "big2" and not cur else 1)
+                cur = 0
+            j += 1
+        n = total + cur
+        if n:
+            found.add(str(n))
+            if any(t in ("ونصف", "نصف") for t in toks[j:j + 2]):     # «سبع ساعات ونصف»
+                found.add(f"{n}.5")
+        i = j if j > i else i + 1
+    for m in re.finditer(r"(\d+)\s*(?:ونصف)", western(text)):    # 7 ونصف
+        found.add(m.group(1) + ".5")
+    return found
 
 
 def expand(spec, order):
@@ -174,11 +294,13 @@ def cast_table(text, F, report):
     return ids
 
 
-def stage_cards(text, scenes, F, W, report, cast=None):
+def stage_cards(text, scenes, F, report, cast=None):
     """The scene cards (### S01: ...): their element table (| E01 | ... |, | C01 | ... |) and staging table
     (| 1.6 | E02 | | ... |)."""
     parts = re.split(r"^###\s+(S\d{2,3})\b.*$", text, flags=re.M)
-    cards = dict(zip(parts[1::2], parts[2::2]))
+    # a card ends at the next scene card or at the next section heading (## 3. the gathered elements, ## 4. the check),
+    # so the last card never takes in the tables after it
+    cards = {sid: re.split(r"^#{1,2}\s", body, maxsplit=1, flags=re.M)[0] for sid, body in zip(parts[1::2], parts[2::2])}
     report.append("\n| scene | elements | moments | first entrance after 0.5 s | exits before the end |\n|---|---|---|---|---|")
     for sid, (lines, dur) in scenes.items():
         body = cards.get(sid)
@@ -205,7 +327,7 @@ def stage_cards(text, scenes, F, W, report, cast=None):
             F("staging", f"{sid}: no staging table (time | enters | leaves | with which word or moment | sound)")
             report.append(f"| {sid} | {len(needs)} | 0 | – | – |")
             continue
-        enters, leaves, sound = {}, {}, False
+        enters, leaves = {}, {}
         for c in moments:
             t = float(western(c[0]))
             if t > dur + 0.01:
@@ -214,8 +336,6 @@ def stage_cards(text, scenes, F, W, report, cast=None):
                 enters.setdefault(it, t)
             for it in ITEM.findall(c[2]) if len(c) > 2 else []:
                 leaves.setdefault(it, t)
-            if len(c) > 4 and c[4].strip("-– "):
-                sound = True
         for it in sorted(needs | set(lines)):
             if it not in enters:
                 F("staging", f"{sid}: {it} never enters in the staging table")
@@ -225,9 +345,8 @@ def stage_cards(text, scenes, F, W, report, cast=None):
             F("staging", f"{sid}: everything enters in the first 0.5 s and stays; bring lines and elements in during the "
                          "scene, in the order of its words (rules/DESIGN.md §4)")
         if dur > 4 and not early_exit:
-            W(f"{sid}: nothing leaves before the end of the scene (rules/DESIGN.md §4)")
-        if not sound:
-            W(f"{sid}: no sound on any moment of the scene (skills/filmcraft-assembly/SKILL.md §4)")
+            F("staging", f"{sid}: a scene over 4 s where nothing leaves before its end; what has done its part leaves or "
+                         "turns into its next state (write the turn in the leaves column) (rules/DESIGN.md §4)")
         report.append(f"| {sid} | {len(needs)} | {len(moments)} | {'yes' if late else 'no'} | {'yes' if early_exit else 'no'} |")
 
 
@@ -242,13 +361,15 @@ def main():
     if (REPO / "WORKFLOW.md").is_file() and any(p.resolve().is_relative_to(REPO) for p in paths):
         die("the summary, the script and the report stay outside the repository (WORKFLOW.md §2)")
     src = Path(a.source).read_text(encoding="utf-8")
-    rows, names = parse_script(Path(a.script).read_text(encoding="utf-8"))
+    script_text_all = Path(a.script).read_text(encoding="utf-8")
+    rows, names = parse_script(script_text_all)
     if not rows:
-        die("no line rows found: script rows look like | L01-07 | <line> | t-body | نص | ... |")
+        die("no line rows found under «## 3. الاسكربت»: script rows look like | L01-07 | <line> | t-body | نص | ... |")
 
-    fails, warns, report = [], [], []
+    fails, report = [], []
     F = lambda kind, msg: fails.append(f"FAIL {kind}: {msg}")
-    W = lambda msg: warns.append(f"WARN {msg}")
+    if not script_section(script_text_all)[1]:
+        F("ids", "no «## 3. الاسكربت» heading: the script's lines are read from that section alone (stages/01-script/script-template.md)")
 
     # names and titles are removed from both texts before looking for copied runs
     def strip_names(t):
@@ -257,7 +378,7 @@ def main():
         return t
     src_w = words(strip_names(src))
     src_grams = {tuple(src_w[i:i + N]) for i in range(len(src_w) - N + 1)}
-    src_numbers = set(re.findall(r"\d+(?:\.\d+)?", western(src)))
+    src_numbers = set(re.findall(r"\d+(?:\.\d+)?", western(src))) | spoken_numbers(src)
 
     seen, order, info = set(), [], {}
     for c in rows:
@@ -269,7 +390,10 @@ def main():
         if raw_line.count("{") != raw_line.count("}"):
             F("ids", f"{lid}: an unclosed {{keyword}} mark")
         if raw_line.count("{") > 1:
-            W(f"{lid}: more than one {{keyword}}; one keyword per line")
+            F("marks", f"{lid}: more than one {{keyword}}; one keyword per line (SKILL.md S8)")
+        if "{" in raw_line and re.search(r"[A-Za-z0-9\u0660-\u0669]", raw_line):
+            F("marks", f"{lid}: a {{keyword}} in a line with Latin letters or digits: text_cards.py cannot colour it; "
+                       "keep the keyword to a line without them, or leave this line without one")
         line = re.sub(r"\s+", " ", raw_line.replace("{", "").replace("}", "").replace("//", " ")).strip()
         if not ID_LINE.fullmatch(lid):
             F("ids", f"{lid}: line ids look like L01-07 (chapter, line)")
@@ -283,22 +407,19 @@ def main():
             F("ids", f"{lid}: type {typ!r} is not نص or اقتباس")
         n = count_words(line)
         info[lid] = n
-        if n > LINE_WORDS_WARN:
-            W(f"{lid}: {n} words, about {n / 3:.0f} s spoken; a line is spoken in about 4 s at most: split it into lines that each stand alone (SKILL.md S22)")
-        if len(c) >= 5:
-            dw = western(c[4])
-            if re.fullmatch(r"\d+", dw) and int(dw) != n:
-                W(f"{lid}: declared {dw} words, counted {n}")
+        if n > LINE_WORDS_MAX:
+            F("length", f"{lid}: {n} words, about {n / 3:.0f} s spoken; a line has {LINE_WORDS_MAX} words at most: split it into "
+                        "lines that each stand alone (SKILL.md S22)")
         if HARAKAT.search(line):
             F("marks", f"{lid}: harakat on screen (rules/ARABIC-TEXT.md §4)")
-        if SHADDA in line or TANWEEN.search(line):
-            W(f"{lid}: shadda or tanween: keep only where it separates two meanings")
+        if TANWEEN.search(line):
+            F("marks", f"{lid}: tanween on screen; only a selective shadda is kept (rules/ARABIC-TEXT.md §4)")
         if EASTERN.search(line):
             F("marks", f"{lid}: Eastern digits; numbers on screen are 0–9")
         if re.search("[\u0600-\u06ff]", line) and LATIN_PUNCT.search(line):
             F("marks", f"{lid}: Latin , ; ? in an Arabic line; use ، ؛ ؟")
         if '"' in line:
-            W(f"{lid}: use « » for quotation marks")
+            F("marks", f"{lid}: \" \" quotation marks; use « » (SKILL.md S8)")
         for num in re.findall(r"\d+(?:\.\d+)?", western(line)):
             if num not in src_numbers:
                 F("number", f"{lid}: {num} is not in the summary; every number comes from the txt alone")
@@ -310,7 +431,7 @@ def main():
 
     total_words = sum(count_words(re.sub(r"\s+", " ", c[1].replace("{", "").replace("}", "").replace("//", " "))) for c in rows if len(c) > 1)
     report.append(f"words: {total_words} (the script is {WORDS_MIN}–{WORDS_MAX} words)")
-    report.append(f"lines: {len(order)}   (timing comes from Rafat's voice-over and timing file, stage 06: no estimate here)")
+    report.append(f"lines: {len(order)}   (timing comes from Rafat's voice-over and timing file, recorded after gate 1: no estimate here)")
     if not WORDS_MIN <= total_words <= WORDS_MAX:
         F("total", f"the script has {total_words} words; a reel script is {WORDS_MIN}–{WORDS_MAX} words (SKILL.md S19)")
     report.append(f"declared names left out of the copy check: {len(names)}")
@@ -323,9 +444,13 @@ def main():
     hs, hl = hedge_count(src), hedge_count(script_text)
     found = sorted({h for h in HEDGES if hedge_re(h).search(src)})
     report.append(f"hedges in the summary: {hs} ({'، '.join(found) or '-'}); in the script: {hl}")
+    dropped = field(script_text_all, "التحفظات المتروكة")
     if hs and hl < hs / 2:
-        W(f"the summary has {hs} hedges and the script {hl}: check every claim keeps its source's caution "
-          "(SKILL.md S17)")
+        if filled(dropped):
+            report.append(f"hedges left out, and why (script §2): {dropped}")
+        else:
+            F("hedges", f"the summary has {hs} hedges and the script {hl}: keep each claim's caution in its line, or write in "
+                        "the plan's «التحفظات المتروكة» line which were left out and why (SKILL.md S17)")
 
     if a.scenes:
         srows = [cells(r) for r in Path(a.scenes).read_text(encoding="utf-8").splitlines() if r.strip().startswith("|")]
@@ -365,13 +490,13 @@ def main():
         scenes_text = Path(a.scenes).read_text(encoding="utf-8")
         visual_system(scenes_text, F, report)
         cast = cast_table(scenes_text, F, report)
-        stage_cards(scenes_text, {c[0]: (expand(c[2], order) or [], c[3]) for c in srows if len(c) >= 4}, F, W, report, cast)
+        stage_cards(scenes_text, {c[0]: (expand(c[2], order) or [], c[3]) for c in srows if len(c) >= 4}, F, report, cast)
         report.insert(1, f"reel length from the scene table: {video:g} s")
         if not VIDEO_MIN <= video <= VIDEO_MAX:
             F("scenes", f"the reel is {video:g} s; a reel is 60–90 s (rules/REELS-FORMAT.md §1)")
 
-    out = ["# Script check", "", *report, "", f"Result: {'FAIL' if fails else 'PASS'} ({len(fails)} fail, {len(warns)} warn)", ""]
-    out += fails + warns
+    out = ["# Script check", "", *report, "", f"Result: {'FAIL' if fails else 'PASS'} ({len(fails)} fail)", ""]
+    out += fails
     text = "\n".join(out) + "\n"
     print(text)
     if a.out:

@@ -26,7 +26,22 @@ Standard library only, Python 3.9+, Linux or macOS (Unix socket).
     python3 mcp_call.py tools --name fx --dir <video>/tmp/mcp
     python3 mcp_call.py stop --name fx --dir <video>/tmp/mcp
 
-Exit code: 0 ok, 1 a tool error or a refused call, 2 bad arguments, no session, or the server failed.
+    # an earlier answer, whole, from the call log by its entry number (the number after # in the call's first line)
+    python3 mcp_call.py show --log <video>/scenes/S03/effectcraft-calls.jsonl 12
+
+What a call prints. Every answer is printed whole, never cut, and stays whole in the call log:
+- an answer that is JSON (edits, reads and failures alike): `ok #N tool: ` or `FAIL #N tool: ` and the answer on one line,
+  with only the spaces and line breaks between JSON tokens taken out. Nothing inside a string changes (Arabic stays as
+  letters, as the tool wrote it), and numbers and keys keep their exact text: the line is checked to parse to the same
+  value, key by key and number by number, and if it does not, the answer prints as the tool gave it.
+- an answer that carries warnings, a note, skipped, missing or unpainted items names them in its first line: (note).
+- an answer that is not JSON prints as the tool gave it.
+A call whose answer says its output is not whole prints FAIL partial and exits 1, though the tool itself answered without
+an error: a PhotoCraft command_batch with failed steps (it is not atomic: the steps before the failed one stay applied),
+an EffectCraft file.import whose errors list is not empty (a file that did not come in), an EffectCraft render queue item
+whose status is Failed, and FilmCraft's offlineMedia (missing media drawn as a placeholder).
+
+Exit code: 0 ok, 1 a tool error, a partial output or a refused call, 2 bad arguments, no session, or the server failed.
 """
 from __future__ import annotations
 
@@ -46,6 +61,8 @@ from pathlib import Path
 
 PROTOCOL_VERSION = "2025-06-18"
 CLIENT_INFO = {"name": "boldtoon-mcp-call", "version": "2"}
+FLAGS = ("warning", "warnings", "note", "skipped", "missing", "unpainted")   # keys a tool uses to say something needs a look
+JSON_SPACE = " \t\n\r"   # the only whitespace JSON allows between tokens
 
 
 class McpError(Exception):
@@ -120,14 +137,17 @@ class Session:
         self._send({"jsonrpc": "2.0", "method": "notifications/initialized"})
         return self.server_info
 
-    def list_tools(self) -> list[str]:
-        names, cursor = [], None
+    def tool_specs(self) -> list[dict]:
+        specs, cursor = [], None
         while True:
             res = self.request("tools/list", {"cursor": cursor} if cursor else {})
-            names += [t.get("name", "?") for t in res.get("tools", [])]
+            specs += res.get("tools", [])
             cursor = res.get("nextCursor")
             if not cursor:
-                return names
+                return specs
+
+    def list_tools(self) -> list[str]:
+        return [t.get("name", "?") for t in self.tool_specs()]
 
     def close(self) -> None:
         try:
@@ -135,6 +155,54 @@ class Session:
             self.proc.wait(timeout=10)
         except Exception:
             self.proc.kill()
+
+
+def partial(result: dict, text: str) -> list[str]:
+    """What a successful answer says was left out of its output, read from the structured content and from JSON in the
+    text, at any depth: the call succeeded, but its work, picture or file is not whole.
+    - PhotoCraft command_batch: {completed, failed, results}; it stops at the first error and keeps the steps before it
+      (server.rs: "Not an atomic transaction: earlier successful steps stay applied").
+    - EffectCraft file.import: {items, comps, errors, warnings}; a file that failed is in errors, the call still succeeds.
+    - EffectCraft renderQueue.render: {rendering, items}; an item that failed has statusLabel "Failed".
+    - FilmCraft: offlineMedia, missing media drawn as a placeholder."""
+    found: list[str] = []
+
+    def walk(v) -> None:
+        if isinstance(v, dict):
+            if isinstance(v.get("failed"), int) and v["failed"] > 0 and isinstance(v.get("results"), list):
+                bad = [i + 1 for i, r in enumerate(v["results"]) if isinstance(r, dict) and r.get("ok") is False]
+                found.append(f"failed: batch step(s) {', '.join(map(str, bad)) or '?'} failed; the steps before stayed applied "
+                             "(read the answer, render_preview, and go on from the failed step)")
+            if isinstance(v.get("errors"), list) and v["errors"] and "items" in v:
+                found.append("errors: " + "; ".join(str(x) for x in v["errors"][:5]))
+            if v.get("statusLabel") == "Failed":
+                found.append(f"render failed: {v.get('compName') or v.get('outputPath') or 'a render queue item'}")
+            if isinstance(v.get("offlineMedia"), list) and v["offlineMedia"]:
+                names = ", ".join(str(m.get("name") or m.get("path") or m) if isinstance(m, dict) else str(m)
+                                  for m in v["offlineMedia"][:5])
+                found.append(f"offlineMedia: drawn as a placeholder: {names}")
+            for x in v.values():
+                walk(x)
+        elif isinstance(v, list):
+            for x in v:
+                walk(x)
+
+    walk(result.get("structuredContent"))
+    for block in result.get("content") or []:
+        chunks = [block.get("text", "")] if block.get("type") == "text" else []
+        try:
+            walk(json.loads(chunks[0])) if chunks else None   # a JSON answer, compact or indented
+            continue
+        except json.JSONDecodeError:
+            pass
+        for chunk in chunks[0].split("\n") if chunks else []:   # JSON lines inside a longer text
+            chunk = chunk.strip()
+            if chunk.startswith(("{", "[")):
+                try:
+                    walk(json.loads(chunk))
+                except json.JSONDecodeError:
+                    pass
+    return sorted(set(found))
 
 
 def unpack(result: dict, images: Path | None, stem: str) -> dict:
@@ -150,7 +218,90 @@ def unpack(result: dict, images: Path | None, stem: str) -> dict:
             saved.append(str(path))
         else:
             texts.append(f"[{block.get('type')} block not saved]")
-    return {"isError": bool(result.get("isError")), "text": "\n".join(texts), "images": saved}
+    text = "\n".join(texts)
+    out = {"isError": bool(result.get("isError")), "text": text, "images": saved}
+    if "structuredContent" in result:   # kept whole: a tool may answer with it alone
+        out["structured"] = result["structuredContent"]
+        if not text.strip():
+            out["text"] = json.dumps(result["structuredContent"], ensure_ascii=False)
+    gaps = partial(result, text)
+    if gaps:
+        out["partial"] = gaps
+    return out
+
+
+def parsed(text: str):
+    try:
+        return json.loads(text)
+    except (json.JSONDecodeError, ValueError):
+        return None
+
+
+def flagged(out: dict) -> list[str]:
+    """The keys in an answer by which the tool says something needs a look (FLAGS, non-empty, at any depth)."""
+    found: set[str] = set()
+
+    def walk(v) -> None:
+        if isinstance(v, dict):
+            for k, x in v.items():
+                if k in FLAGS and x not in (None, False, 0, "", [], {}):
+                    found.add(k)
+                walk(x)
+        elif isinstance(v, list):
+            for x in v:
+                walk(x)
+
+    walk(out.get("structured"))
+    walk(parsed(out.get("text") or ""))
+    return sorted(found)
+
+
+def minify(text: str) -> str:
+    """The JSON text with the whitespace between its tokens taken out, character by character: what is inside a string
+    (spaces, tabs, escapes, Arabic letters) and the text of every number stays exactly as the tool wrote it."""
+    out, in_str, esc = [], False, False
+    for ch in text:
+        if in_str:
+            out.append(ch)
+            if esc:
+                esc = False
+            elif ch == "\\":
+                esc = True
+            elif ch == '"':
+                in_str = False
+        elif ch == '"':
+            in_str = True
+            out.append(ch)
+        elif ch not in JSON_SPACE:
+            out.append(ch)
+    return "".join(out)
+
+
+def exact(text: str):
+    """The JSON value with nothing lost in reading it: keys in order with repeats kept, and numbers as their own text."""
+    return json.loads(text, object_pairs_hook=lambda pairs: ("obj", pairs),
+                      parse_float=lambda t: ("num", t), parse_int=lambda t: ("num", t), parse_constant=lambda t: ("num", t))
+
+
+def one_line(text: str) -> str | None:
+    """The whole answer on one line when it is JSON over several lines, checked to read back to the same value; None when
+    the answer is not JSON, already one line, or would not read back the same (it then prints as the tool gave it)."""
+    body = text.strip()
+    if not body or "\n" not in body:
+        return None
+    try:
+        whole = exact(body)
+    except (json.JSONDecodeError, ValueError):
+        return None
+    line = minify(body)
+    try:
+        return line if exact(line) == whole else None
+    except (json.JSONDecodeError, ValueError):
+        return None
+
+
+def entry_text(e: dict) -> str:
+    return e.get("text") or ""
 
 
 def paths(a) -> tuple[Path, Path]:
@@ -166,13 +317,14 @@ def serve(a) -> int:
     info = sess.initialize()
     log, images = Path(a.log), Path(a.images) if a.images else None
     log.parent.mkdir(parents=True, exist_ok=True)
-    state = {"n": 0, "last_end": 0.0}
+    state = {"n": 0, "last_end": 0.0, "calls": 0}
     lock = threading.Lock()
 
     def write_log(entry: dict) -> None:
         with log.open("a", encoding="utf-8") as fh:
             fh.write(json.dumps(entry, ensure_ascii=False) + "\n")
 
+    state["n"] = last_number(log)   # numbers go on across sessions on one log, so #N names one answer and one image
     write_log({"time": time.strftime("%Y-%m-%d %H:%M:%S"), "event": "start", "server": a.server, **info})
 
     class Handler(socketserver.StreamRequestHandler):
@@ -193,19 +345,20 @@ def serve(a) -> int:
                 return {"ok": False, "error": f"unknown op {op}"}
             now, stamp = time.monotonic(), time.strftime("%Y-%m-%d %H:%M:%S")
             gap = now - state["last_end"]
-            if state["n"] and gap < a.min_gap:
+            if state["calls"] and gap < a.min_gap:
                 write_log({"time": stamp, "event": "refused", "tool": req.get("tool"), "arguments": req.get("arguments"),
                            "reason": f"{gap:.2f} s after the previous call; calls are written live, one at a time"})
                 return {"ok": False, "error": f"refused: {gap:.2f} s after the previous call (minimum {a.min_gap} s). "
                                               "No loops or scripts feed this session; write each call yourself."}
             state["n"] += 1
+            state["calls"] += 1
             try:
                 res = unpack(sess.request("tools/call", {"name": req["tool"], "arguments": req.get("arguments") or {}}),
                              Path(req["images"]) if req.get("images") else images, f"call{state['n']:04d}")
                 entry = {"time": stamp, "event": "call", "n": state["n"], "tool": req["tool"],
                          "arguments": req.get("arguments") or {}, **res}
                 write_log(entry)
-                return {"ok": not res["isError"], **entry}
+                return {"ok": not res["isError"] and not res.get("partial"), **entry}
             except McpError as exc:
                 write_log({"time": stamp, "event": "protocol-error", "tool": req.get("tool"), "error": str(exc)})
                 return {"ok": False, "error": str(exc)}
@@ -224,6 +377,39 @@ def serve(a) -> int:
         for p in (sock, meta):
             if p.exists():
                 p.unlink()
+    return 0
+
+
+def log_entries(log: Path) -> list[dict]:
+    out = []
+    if log.is_file():
+        for line in log.read_text(encoding="utf-8").splitlines():
+            try:
+                out.append(json.loads(line))
+            except json.JSONDecodeError:
+                continue
+    return out
+
+
+def last_number(log: Path) -> int:
+    return max((e["n"] for e in log_entries(log) if e.get("event") == "call" and isinstance(e.get("n"), int)), default=0)
+
+
+def show(a) -> int:
+    hits = [e for e in log_entries(Path(a.log)) if e.get("event") == "call" and e.get("n") == a.number]
+    if not hits:
+        print(f"no call #{a.number} in {a.log}", file=sys.stderr)
+        return 2
+    e = hits[-1]
+    status = "FAIL" if e.get("isError") or e.get("partial") else "ok"
+    print(f"{status} #{e['n']} {e.get('tool')} at {e.get('time')}  arguments: "
+          + json.dumps(e.get("arguments") or {}, ensure_ascii=False, separators=(",", ":")))
+    if e.get("images"):
+        print("images: " + ", ".join(e["images"]))
+    for gap in e.get("partial", []):
+        print(f"FAIL partial: {gap}")
+    if entry_text(e):
+        print(entry_text(e))
     return 0
 
 
@@ -247,7 +433,7 @@ def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     sub = ap.add_subparsers(dest="cmd", required=True)
     common = argparse.ArgumentParser(add_help=False)
-    common.add_argument("--name", required=True, help="session name, e.g. ani, film")
+    common.add_argument("--name", required=True, help="session name, e.g. pc, fx, film")
     common.add_argument("--dir", required=True, help="folder for the session socket, inside the video folder (tmp/mcp)")
 
     c = sub.add_parser("check", help="start the server, initialize, list its tools, stop")
@@ -267,6 +453,9 @@ def main() -> int:
     k.add_argument("tool")
     k.add_argument("arguments", nargs="?", default="{}", help="a JSON object written inline (no file, no stdin)")
     k.add_argument("--images", help="folder for this call's image blocks")
+    w = sub.add_parser("show", help="print an earlier answer whole from the call log, by its entry number")
+    w.add_argument("--log", required=True, help="the session's call log")
+    w.add_argument("number", type=int, help="the entry number, as after # in the call's first line")
     sub.add_parser("tools", parents=[common], help="list the session's tools")
     sub.add_parser("stop", parents=[common], help="stop the session")
     a = ap.parse_args()
@@ -284,6 +473,8 @@ def main() -> int:
             return 0 if tools else 1
         if a.cmd == "_serve":
             return serve(a)
+        if a.cmd == "show":
+            return show(a)
         if a.cmd == "start":
             sock, meta = paths(a)
             sock.parent.mkdir(parents=True, exist_ok=True)
@@ -323,10 +514,22 @@ def main() -> int:
         if out.get("error"):
             print(out["error"], file=sys.stderr)
         else:
-            print(("FAIL " if out.get("isError") else "ok ") + f"#{out.get('n')} {a.tool}"
-                  + (f" -> {', '.join(out['images'])}" if out.get("images") else ""))
-            if out.get("text"):
-                print(out["text"][:4000])
+            failed = out.get("isError") or out.get("partial")
+            flags = flagged(out)
+            head = ("FAIL " if failed else "ok ") + f"#{out.get('n')} {a.tool}" \
+                + (f" -> {', '.join(out['images'])}" if out.get("images") else "") + (f" ({', '.join(flags)})" if flags else "")
+            for gap in out.get("partial", []):   # the tool said ok, but its output is not whole
+                head += f"\nFAIL partial: {gap}"
+            text = out.get("text") or ""
+            line = one_line(text)
+            if line is not None:     # JSON: the whole answer on one line
+                print(f"{head}: {line}")
+            elif text.strip() and "\n" not in text.strip() and not out.get("partial"):
+                print(f"{head}: {text.strip()}")
+            else:                    # not JSON over several lines, or nothing: as the tool gave it
+                print(head)
+                if text:
+                    print(text)
     else:
         print("ok" if out.get("ok") else out.get("error", "failed"))
     return 0 if out.get("ok") else 1
