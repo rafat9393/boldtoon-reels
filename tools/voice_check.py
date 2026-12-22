@@ -18,17 +18,21 @@ Cues are matched to script lines by their id when they carry one, otherwise in o
 is checked by the words it shares with its line.
 
 A scene starts where its first line starts in the voice (the first scene at 0) and ends where the next scene starts (the
-last at the end of the audio). The voice is never cut, stretched or re-timed. It comes after Rafat's own engineering, which
+last at the end of the audio, or later when the last line needs it). The last line stays on screen at least 2 s from the
+moment it starts (rules/REELS-FORMAT.md §3): when the voice ends sooner, the reel holds its last picture after the voice
+until then, and that hold is added to the last scene. The audio file is never touched for it. The voice is never cut, stretched or re-timed. It comes after Rafat's own engineering, which
 removes pauses, and the timings come from that same version: a transformation or a character's motion happens while the
 voice says its meaning, and a scene too short for it is fixed in the scene, never in the voice.
 
 FAIL (exit 1): a script line with no cue, more or fewer cues than lines when cues carry no ids, a cue whose words share
 less than a third with its line, a cue ending before it starts, cues out of order or overlapping by more than 0.1 s,
-cues ending after the audio, a voice outside 60–90 s (rules/REELS-FORMAT.md §1), an audio file ffprobe cannot read;
+cues ending after the audio, a reel (the voice and any hold after it) outside 60–90 s (rules/REELS-FORMAT.md §1), an
+audio file ffprobe cannot read;
 with --scenes, a scene whose seconds in the scenes file differ from its length in the voice by more than 0.05 s.
 There are no warnings (Rafat, 2026-12-21): line length is held in the script (script_check.py, 12 words at most), and a
 short line is typed within its spoken time (rules/ARABIC-TEXT.md §6).
-Writes <out>/timings.json (lines, and scenes when --scenes is given, with start, end and length in seconds) and
+Writes <out>/timings.json (the audio's length, the reel's length and the hold after the voice; lines, and scenes when
+--scenes is given, with start, end and length in seconds) and
 <out>/voice-check.txt. Needs ffprobe for the audio length.
 """
 from __future__ import annotations
@@ -47,6 +51,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from script_check import ID_LINE, ID_SCENE, cells, count_words, expand, parse_script, words  # noqa: E402
 
 VIDEO_MIN, VIDEO_MAX = 60, 90
+LAST_HOLD = 2.0   # rules/REELS-FORMAT.md §3: the last line stays on screen at least 2 s
 HEAD = {"id": "id", "المعرف": "id", "المعرّف": "id", "line": "id", "start": "start", "البداية": "start", "from": "start",
         "end": "end", "النهاية": "end", "to": "end", "text": "text", "النص": "text"}
 
@@ -189,9 +194,15 @@ def main():
         length = end
     elif end > length + 0.2:
         F(f"the last cue ends at {end:.2f} s, after the audio's {length:.2f} s")
+    last_start = seq[-1][1]["start"] if seq else 0.0
+    reel = max(length, last_start + LAST_HOLD)
+    hold = reel - length
     report.append(f"audio: {Path(a.audio).name}, {length:.2f} s   last cue ends: {end:.2f} s")
-    if not VIDEO_MIN <= length <= VIDEO_MAX:
-        F(f"the voice is {length:.2f} s; a reel is {VIDEO_MIN}–{VIDEO_MAX} s (rules/REELS-FORMAT.md §1)")
+    report.append(f"last line starts at {last_start:.2f} s; reel: {reel:.2f} s"
+                  + (f" (its last picture held {hold:.2f} s after the voice, so the last line stays {LAST_HOLD:g} s)" if hold > 0 else ""))
+    if not VIDEO_MIN <= reel <= VIDEO_MAX:
+        F(f"the reel is {reel:.2f} s (the voice {length:.2f} s"
+          + (f" and {hold:.2f} s held after it" if hold > 0 else "") + f"); a reel is {VIDEO_MIN}–{VIDEO_MAX} s (rules/REELS-FORMAT.md §1)")
 
     srows = [cells(r) for r in Path(a.scenes).read_text(encoding="utf-8").splitlines() if r.strip().startswith("|")] if a.scenes else []
     srows = [c for c in srows if c and ID_SCENE.fullmatch(c[0])]
@@ -207,7 +218,7 @@ def main():
         report.append("\n| scene | start (s) | end (s) | length from voice (s) | length in scenes file (s) |\n|---|---|---|---|---|")
     for k, (sid, st, declared) in enumerate(starts):
         st = 0.0 if k == 0 else st
-        en = starts[k + 1][1] if k + 1 < len(starts) else length
+        en = starts[k + 1][1] if k + 1 < len(starts) else reel
         scenes[sid] = {"start": round(st, 3), "end": round(en, 3), "length": round(en - st, 3)}
         report.append(f"| {sid} | {st:.2f} | {en:.2f} | {en - st:.2f} | {declared} |")
         try:
@@ -220,6 +231,7 @@ def main():
 
     out = Path(a.out); out.mkdir(parents=True, exist_ok=True)
     data = {"audio": {"file": str(Path(a.audio)), "length": round(length, 3)},
+            "reel": {"length": round(reel, 3), "hold_after_voice": round(hold, 3)},
             "lines": {lid: {"start": round(c["start"], 3), "end": round(c["end"], 3)} for lid, c in seq}}
     if a.scenes:
         data["scenes"] = scenes

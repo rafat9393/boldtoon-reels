@@ -36,7 +36,8 @@ video (stage 08, rules/REELS-FORMAT.md §1 and §5): 1080×1920, 30 fps, 60–90
       a frame every 5 s with the safe area of rules/REELS-FORMAT.md §2 drawn over it.
       --scenes (the approved scene table) or --timings (voice/timings.json, which wins when both are given): the scene
       lengths add up to the reel's length within 2 frames (FAIL otherwise: a scene was cut short, stretched or left out).
-      --timings also FAILs a reel that ends before the voice's last line ends. A check that cannot run (no colour
+      --timings also FAILs a reel that ends before the voice's last line ends, or less than 2 s after the last line
+      starts (rules/REELS-FORMAT.md §3: the last picture is held after the voice until then, voice/timings.json "reel"). A check that cannot run (no colour
       primaries tagged, no loudness reading) FAILs: an unmeasured reel does not pass. The order of the clips is read in
       FilmCraft itself (sequence_inspect, skills/filmcraft-assembly/SKILL.md §2).
 preview (stages 06 and 07): the scenes' PNG sequences (scenes/S<nn>/frames, in scene order) one after another as an
@@ -57,6 +58,7 @@ from pathlib import Path
 
 from PIL import Image, ImageDraw, ImageFilter
 
+LAST_HOLD = 2.0              # rules/REELS-FORMAT.md §3: the last line stays on screen at least 2 s
 SAFE = (150, 220, 930, 1480)  # rules/REELS-FORMAT.md §2 (Rafat, 2026-12-21: both side margins, the button column flips with the app language)
 # rules/DESIGN.md §7: failure thresholds, not targets. A scene that measures past one of them reads as flat,
 # empty or still on a phone. Flat (2026-12-21, BoldToon): raised from 0.45 to 0.60, because flat fills are the style
@@ -369,11 +371,12 @@ def loudness(path: Path) -> tuple[float | None, float | None]:
 
 
 def scene_bounds(a) -> tuple[list[tuple[str, float]], float | None]:
-    """(scene id, start s) in order and the voice's last line end, from voice/timings.json or the scene table."""
+    """(scene id, start s) in order and the voice's last line (start, end), from voice/timings.json or the scene table."""
     if a.timings:
         t = json.loads(Path(a.timings).expanduser().read_text(encoding="utf-8"))
         sc = sorted(((k, float(v["start"]), float(v["end"])) for k, v in t.get("scenes", {}).items()), key=lambda x: x[1])
-        last = max((float(v["end"]) for v in t.get("lines", {}).values()), default=None)
+        ln = sorted((float(v["start"]), float(v["end"])) for v in t.get("lines", {}).values())
+        last = (ln[-1][0], max(e for _, e in ln)) if ln else None
         return [(k, s) for k, s, _ in sc] + [("end", sc[-1][2] if sc else 0.0)], last
     rows = []
     for r in Path(a.scenes).expanduser().read_text(encoding="utf-8").splitlines():
@@ -387,15 +390,20 @@ def scene_bounds(a) -> tuple[list[tuple[str, float]], float | None]:
     return out + [("end", t0)], None
 
 
-def length_check(bounds: list[tuple[str, float]], dur: float, fails: list, last_line: float | None):
+def length_check(bounds: list[tuple[str, float]], dur: float, fails: list, last_line: tuple[float, float] | None):
     """Scene lengths against the reel, and the reel against the voice's last line. The order of the clips on the
     timeline is read in FilmCraft itself (sequence_inspect, skills/filmcraft-assembly/SKILL.md §2), not here."""
     total = bounds[-1][1]
     if abs(total - dur) > 2 / 30:
         fails.append(f"FAIL scenes: the scenes add up to {total:.2f} s, the reel is {dur:.2f} s: a scene was cut, stretched "
                      "or left out (skills/filmcraft-assembly/SKILL.md §2)")
-    if last_line is not None and dur + 1 / 30 < last_line:
-        fails.append(f"FAIL voice: the reel ends at {dur:.2f} s, before the voice's last line ends at {last_line:.2f} s")
+    if last_line is not None:
+        start, end = last_line
+        if dur + 1 / 30 < end:
+            fails.append(f"FAIL voice: the reel ends at {dur:.2f} s, before the voice's last line ends at {end:.2f} s")
+        elif dur + 1 / 30 < start + LAST_HOLD:
+            fails.append(f"FAIL last line: the reel ends {dur - start:.2f} s after the last line starts; it stays {LAST_HOLD:g} s: "
+                         "hold the last picture after the voice (rules/REELS-FORMAT.md §3)")
 
 
 def cmd_video(a):

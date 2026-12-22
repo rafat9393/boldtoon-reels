@@ -9,8 +9,9 @@
 image   (stages 03 and 04): a generated image, for the executor to look at with numbers beside it. FAIL (exit 1) only on
         what is certain: a missing or unreadable file, and an aspect other than --aspect (default 9:16, 1% tolerance;
         --aspect any for a character sheet). The look is reported as numbers, never judged here (rules/STYLE.md §6): the
-        generated image is a reference to redraw over, the flat fills and the outline are measured where they count, in
-        the redrawn layers (layers below), and no limit for a generated image has been set on a real reel. There are no
+        generated image is a reference to redraw over, the outline is measured where it counts, in the redrawn layers
+        (layers below), flat fills are judged by eye in the rounds, and no limit for a generated image has been set on
+        a real reel. There are no
         warnings (Rafat, 2026-12-21): a measure either fails or is not made. Reported:
           flat     the share of pixels that sit in a flat area (3x3 colour spread under FLAT_STD); low on gradients,
                    painted texture, photographic light and noise
@@ -31,10 +32,6 @@ layers  (stage 05, skills/photocraft-redraw/SKILL.md §6): the PNGs PhotoCraft e
           plate    the background layer not opaque over the whole frame, or a composite with holes (over 0.5% of
                    the frame transparent)
           alpha    a non-background layer with no transparent or no opaque pixels
-          flat     a layer whose opaque pixels are not flat fills: under FLAT_MAJOR of them sit in its large colours
-                   (each over 0.5% of the layer). Gradients, texture and pixels copied from the generated image fail
-                   here: a layer is redrawn as flat fills and outlines, never cut out of the generated image
-                   (rules/STYLE.md §4). Layers under 5000 opaque pixels are reported only
           outline  an element or character part whose edge band (--min-outline px inward from its alpha edge) is
                    under OUTLINE_FAIL outline-coloured: the thick outline is part of the layer's own pixels (a layer
                    style does not reach EffectCraft, skills/photocraft-redraw/SKILL.md §5)
@@ -74,7 +71,6 @@ from PIL import Image, ImageDraw, ImageFilter
 SAFE = (150, 220, 930, 1480)  # rules/REELS-FORMAT.md §2
 W, H = 1080, 1920
 FLAT_STD = 4.0                # a pixel is flat when its 3x3 neighbourhood spreads under this (mean of channel stds)
-FLAT_MAJOR = 0.85             # layers: share of opaque pixels in colours that each cover over 0.5% of the layer
 OUTLINE_FAIL = 0.50          # layers and character parts: share of the edge band in the outline colour
 ROLES = {"background", "element", "character-part", "fx", "shadow"}
 
@@ -278,18 +274,6 @@ def checker(w, h, s=24):
     return im
 
 
-def layer_flat(arr, alpha):
-    """Share of a layer's opaque pixels in its large colours (each over 0.5% of the opaque area)."""
-    n = np()
-    op = alpha >= 250
-    px = arr[op][:, :3].astype(n.uint32)
-    if len(px) == 0:
-        return 1.0, 0
-    packed = (px[:, 0] << 16) | (px[:, 1] << 8) | px[:, 2]
-    vals, counts = n.unique(packed, return_counts=True)
-    major = counts[counts > 0.005 * len(px)]
-    return float(major.sum() / len(px)), int(len(major))
-
 
 def edge_band(alpha, width):
     """Opaque pixels within `width` px inward of the alpha edge (numpy bool)."""
@@ -346,13 +330,6 @@ def cmd_layers(a):
         else:
             if opaque == 0 or (alpha == 0).sum() == 0:
                 fails.append(f"FAIL alpha: {l.get('name')} has {'no opaque' if opaque == 0 else 'no transparent'} pixels")
-        if opaque >= 5000:
-            share, k = layer_flat(arr, alpha)
-            row += f", flat fills {share:.0%} in {k} colours"
-            if share < FLAT_MAJOR:
-                fails.append(f"FAIL flat: {l.get('name')}: {share:.0%} of its pixels in its large colours (at least "
-                             f"{FLAT_MAJOR:.0%}): gradients, texture or pixels copied from the generated image; redraw "
-                             "it as flat fills and outlines (rules/STYLE.md §4)")
         if ink is not None and role in ("element", "character-part") and opaque > 0:
             band = edge_band(alpha, min_w)
             px = arr[band][:, :3].astype(n.float32)

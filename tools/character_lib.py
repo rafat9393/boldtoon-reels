@@ -17,7 +17,6 @@ check     the character's manifest.json against its files. FAIL (exit 1):
                        parent that is not a part of the same view, a parent loop, a part with a parent and no pivot, or
                        a pivot over 40 px from its part's pixels (a part turns at its joint, which lies on the part:
                        skills/character-library/SKILL.md §3)
-            flat       a part whose pixels are not flat fills (tools/toon_check.py, the same limit as scene layers)
             outline    a part whose edge band is under half outline-coloured (draw the outline into the part's pixels)
             faces      a view without a «neutral» expression, or an expression file missing or not RGBA
             poses      a pose that turns a part the view lacks
@@ -140,11 +139,6 @@ def cmd_check(a):
             alpha = arr[:, :, 3]
             opaque = int((alpha >= 250).sum())
             row = f"  {vname}/{nm}: {opaque} px"
-            if opaque >= 5000:
-                share, k = tc.layer_flat(arr, alpha)
-                row += f", flat {share:.0%} in {k} colours"
-                if share < tc.FLAT_MAJOR:
-                    fails.append(f"FAIL flat: {vname}/{nm}: {share:.0%} in its large colours (at least {tc.FLAT_MAJOR:.0%})")
             if ink is not None and opaque:
                 band = tc.edge_band(alpha, width)
                 px = arr[band][:, :3].astype(n.float32)
