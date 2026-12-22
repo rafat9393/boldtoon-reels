@@ -18,8 +18,9 @@ Cues are matched to script lines by their id when they carry one, otherwise in o
 is checked by the words it shares with its line.
 
 A scene starts where its first line starts in the voice (the first scene at 0) and ends where the next scene starts (the
-last at the end of the audio). The voice is never cut, stretched or re-timed: a scene that needs a longer pause for a
-visual moment is planned on a pause already in the recording, or Rafat records again.
+last at the end of the audio). The voice is never cut, stretched or re-timed. It comes after Rafat's own engineering, which
+removes pauses, and the timings come from that same version: a transformation or a character's motion happens while the
+voice says its meaning, and a scene too short for it is fixed in the scene, never in the voice.
 
 FAIL (exit 1): a script line with no cue, more or fewer cues than lines when cues carry no ids, a cue whose words share
 less than a third with its line, a cue ending before it starts, cues out of order or overlapping by more than 0.1 s,
