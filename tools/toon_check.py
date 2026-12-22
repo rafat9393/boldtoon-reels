@@ -1,15 +1,18 @@
 #!/usr/bin/env python3
 """Measure the BoldToon look (rules/STYLE.md) of generated images and of the layers redrawn over them in PhotoCraft.
 
-  python3 tools/toon_check.py image <png> [<png> ...] [--aspect 9:16|any] [--outline "#1E1A2B"] [--min-outline 6] [--out <report.txt>]
+  python3 tools/toon_check.py image <png> [<png> ...] [--aspect 9:16|any] [--outline "#1E1A2B"] [--out <report.txt>]
   python3 tools/toon_check.py sheet --images a.png b.png c.png [--labels "1,2,3"] [--distinct] --out <sheet.png>
   python3 tools/toon_check.py pick --sheet <sheet.png> --choose 2 --why "..." --rejected "1: ...; 3: ..." --out <pick.json>
   python3 tools/toon_check.py layers --manifest <scenes/S03/layers/layers.json> [--out <qa folder>]
 
 image   (stages 03 and 04): a generated image, for the executor to look at with numbers beside it. FAIL (exit 1) only on
         what is certain: a missing or unreadable file, and an aspect other than --aspect (default 9:16, 1% tolerance;
-        --aspect any for a character sheet). Reported, and a WARN past the limits in LIMITS until the first real reel
-        calibrates them (rules/STYLE.md §6):
+        --aspect any for a character sheet). The look is reported as numbers, never judged here (rules/STYLE.md §6): the
+        generated image is a reference to redraw over, the outline is measured where it counts, in the redrawn layers
+        (layers below), flat fills are judged by eye in the rounds, and no limit for a generated image has been set on
+        a real reel. There are no
+        warnings (Rafat, 2026-12-21): a measure either fails or is not made. Reported:
           flat     the share of pixels that sit in a flat area (3x3 colour spread under FLAT_STD); low on gradients,
                    painted texture, photographic light and noise
           palette  how many colours (after a 64-colour reduction) cover 95% of the image
@@ -29,20 +32,19 @@ layers  (stage 05, skills/photocraft-redraw/SKILL.md §6): the PNGs PhotoCraft e
           plate    the background layer not opaque over the whole frame, or a composite with holes (over 0.5% of
                    the frame transparent)
           alpha    a non-background layer with no transparent or no opaque pixels
-          flat     a layer whose opaque pixels are not flat fills: under FLAT_MAJOR of them sit in its large colours
-                   (each over 0.5% of the layer). Gradients, texture and pixels copied from the generated image fail
-                   here: a layer is redrawn as flat fills and outlines, never cut out of the generated image
-                   (rules/STYLE.md §4). Layers under 5000 opaque pixels are reported only
           outline  an element or character part whose edge band (--min-outline px inward from its alpha edge) is
                    under OUTLINE_FAIL outline-coloured: the thick outline is part of the layer's own pixels (a layer
-                   style does not reach EffectCraft, skills/photocraft-redraw/SKILL.md §5); WARN under OUTLINE_WARN
+                   style does not reach EffectCraft, skills/photocraft-redraw/SKILL.md §5)
           safe     a layer marked meaning: true with opaque pixels outside the safe area (rules/REELS-FORMAT.md §2)
           pivot    a layer marked moves: true without a pivot [x, y]
-        WARN: a pivot over 40 px from its layer's pixels, a moving layer that meets a layer above it with nothing
-        drawn under it (its hidden part may be missing: rules/STYLE.md §4), and a composite far from the reference (mean difference
-        over DRIFT on blurred small copies, leaving out the boxes of the characters, which come from the library in
-        EffectCraft: the redraw drifted from the approved image). Writes contact.png (reference,
-        composite, then every layer on a checker) and check.txt in --out (default: qa/ beside the manifest).
+          reference  the manifest's reference image missing
+        Reported, not judged (no warnings, Rafat 2026-12-21; the rounds judge these by looking at contact.png): how far
+        each pivot is from its layer's pixels (a scene element may turn around a point outside itself), how much of each
+        moving layer lies under the layers above (its hidden part, rules/STYLE.md §4), and the composite's mean
+        difference from the reference on blurred small copies, leaving out the boxes of the characters, which come from
+        the library in EffectCraft (the fills come from the style sheet, so they may differ from the generated colours).
+        Writes contact.png (reference, composite, then every layer on a checker) and check.txt in --out (default: qa/
+        beside the manifest).
 
 The manifest (written by the executor, skills/photocraft-redraw/SKILL.md §6), bottom layer first:
   {"scene": "S03", "reference": "../gen/chosen.png", "outline": {"color": "#1E1A2B", "width": 10},
@@ -69,11 +71,7 @@ from PIL import Image, ImageDraw, ImageFilter
 SAFE = (150, 220, 930, 1480)  # rules/REELS-FORMAT.md §2
 W, H = 1080, 1920
 FLAT_STD = 4.0                # a pixel is flat when its 3x3 neighbourhood spreads under this (mean of channel stds)
-FLAT_MAJOR = 0.85             # layers: share of opaque pixels in colours that each cover over 0.5% of the layer
-OUTLINE_FAIL, OUTLINE_WARN = 0.50, 0.75
-DRIFT = 40.0                  # layers: mean absolute difference (0-255) between composite and reference, blurred
-# image: WARN limits, uncalibrated (rules/STYLE.md §6). Set on the first real reel; change them here and in STYLE.md.
-LIMITS = {"flat": 0.75, "palette": 24, "outline_share": 0.60}
+OUTLINE_FAIL = 0.50          # layers and character parts: share of the edge band in the outline colour
 ROLES = {"background", "element", "character-part", "fx", "shadow"}
 
 
@@ -154,13 +152,13 @@ def outline_metrics(im: Image.Image, outline_rgb=None):
     return share, width, outline_rgb
 
 
-def image_report(path: Path, aspect: str, outline_rgb, min_outline: float):
-    fails, warns, lines = [], [], []
+def image_report(path: Path, aspect: str, outline_rgb):
+    fails, lines = [], []
     try:
         im = Image.open(path)
         im.load()
     except (OSError, ValueError) as exc:
-        return [f"FAIL file: {path}: {exc}"], [], []
+        return [f"FAIL file: {path}: {exc}"], []
     rgb = im.convert("RGB")
     lines.append(f"{path.name}: {im.width}x{im.height} {im.mode}")
     if aspect != "any":
@@ -174,35 +172,22 @@ def image_report(path: Path, aspect: str, outline_rgb, min_outline: float):
     share, width, ink = outline_metrics(rgb, outline_rgb)
     lines.append(f"  flat {fs:.0%}  palette {k} colours cover 95%  outline on {share:.0%} of colour boundaries, "
                  f"width ~{width:.0f} px at 1080 wide, outline colour #{''.join(f'{c:02X}' for c in ink)}")
-    if fs < LIMITS["flat"]:
-        warns.append(f"WARN flat: {path.name} {fs:.0%} flat (at least {LIMITS['flat']:.0%}): gradients, texture or "
-                     "photographic light (rules/STYLE.md §1)")
-    if k > LIMITS["palette"]:
-        warns.append(f"WARN palette: {path.name} needs {k} colours for 95% (at most {LIMITS['palette']}): not a few "
-                     "flat fills (rules/STYLE.md §1)")
-    if share < LIMITS["outline_share"]:
-        warns.append(f"WARN outline: {path.name} outlines {share:.0%} of its colour boundaries (at least "
-                     f"{LIMITS['outline_share']:.0%}) (rules/STYLE.md §2)")
-    if width and width < min_outline:
-        warns.append(f"WARN outline-width: {path.name} outline ~{width:.0f} px at 1080 wide, under {min_outline:g} "
-                     "(rules/STYLE.md §2)")
-    return fails, warns, lines
+    return fails, lines
 
 
 def cmd_image(a):
     ink = hex_rgb(a.outline) if a.outline else None
-    fails, warns, lines = [], [], []
+    fails, lines = [], []
     for p in a.paths:
-        f, w, l = image_report(Path(p).expanduser(), a.aspect, ink, a.min_outline)
+        f, l = image_report(Path(p).expanduser(), a.aspect, ink)
         fails += f
-        warns += w
         lines += l
-    finish(lines, fails, warns, a.out)
+    finish(lines, fails, a.out)
 
 
-def finish(lines, fails, warns, out):
-    text = "\n".join([*lines, "", *fails, *warns, "",
-                      f"Result: {'FAIL' if fails else 'PASS'} ({len(fails)} fail, {len(warns)} warn) "
+def finish(lines, fails, out):
+    text = "\n".join([*lines, "", *fails, "",
+                      f"Result: {'FAIL' if fails else 'PASS'} ({len(fails)} fail) "
                       f"{time.strftime('%Y-%m-%d %H:%M')}"])
     print(text)
     if out:
@@ -226,7 +211,7 @@ def cmd_sheet(a):
     tw, th, pad, cap = 270, 480, 14, 64
     sheet = Image.new("RGB", (pad + len(paths) * (tw + pad), th + 2 * pad + cap), "#20202A")
     d = ImageDraw.Draw(sheet)
-    fails, warns, lines, pals = [], [], [], []
+    fails, lines, pals = [], [], []
     for i, (p, lab) in enumerate(zip(paths, labels)):
         im = Image.open(p).convert("RGB")
         _, cols = palette(im)
@@ -237,8 +222,7 @@ def cmd_sheet(a):
         if abs(im.width / im.height - 9 / 16) < 0.01:
             s = tw / W
             d.rectangle([x + SAFE[0] * s, pad + SAFE[1] * s, x + SAFE[2] * s, pad + SAFE[3] * s], outline="#00E5FF")
-        f, w, l = image_report(p, "any", None, 0)
-        warns += w
+        f, l = image_report(p, "any", None)
         d.text((x, pad + th + 6), f"{lab}: {p.name}"[:44], fill="#FFFFFF")
         d.text((x, pad + th + 24), (l[1].strip() if len(l) > 1 else "")[:44], fill="#C8C8D0")
         lines += l
@@ -254,7 +238,7 @@ def cmd_sheet(a):
     out.parent.mkdir(parents=True, exist_ok=True)
     sheet.save(out)
     lines.insert(0, f"sheet: {out} ({len(paths)} images)")
-    finish(lines, fails, warns, out.with_suffix(".txt"))
+    finish(lines, fails, out.with_suffix(".txt"))
 
 
 def sha(p: Path) -> str:
@@ -266,7 +250,7 @@ def cmd_pick(a):
     if not sheet_txt.is_file():
         raise SystemExit(f"no {sheet_txt}: run toon_check.py sheet first")
     files = [l.split(": ", 1)[0] for l in sheet_txt.read_text(encoding="utf-8").splitlines()
-             if l and not l.startswith((" ", "sheet:", "palette", "FAIL", "WARN", "Result"))]
+             if l and not l.startswith((" ", "sheet:", "palette", "FAIL", "Result"))]
     if not (1 <= a.choose <= len(files)):
         raise SystemExit(f"--choose {a.choose}: the sheet has {len(files)} images")
     if len((a.why or "").split()) < 4 or (len(files) > 1 and len((a.rejected or "").split()) < 3):
@@ -290,18 +274,6 @@ def checker(w, h, s=24):
     return im
 
 
-def layer_flat(arr, alpha):
-    """Share of a layer's opaque pixels in its large colours (each over 0.5% of the opaque area)."""
-    n = np()
-    op = alpha >= 250
-    px = arr[op][:, :3].astype(n.uint32)
-    if len(px) == 0:
-        return 1.0, 0
-    packed = (px[:, 0] << 16) | (px[:, 1] << 8) | px[:, 2]
-    vals, counts = n.unique(packed, return_counts=True)
-    major = counts[counts > 0.005 * len(px)]
-    return float(major.sum() / len(px)), int(len(major))
-
 
 def edge_band(alpha, width):
     """Opaque pixels within `width` px inward of the alpha edge (numpy bool)."""
@@ -320,7 +292,7 @@ def cmd_layers(a):
     man = json.loads(man_path.read_text(encoding="utf-8"))
     out = Path(a.out).expanduser() if a.out else base / "qa"
     out.mkdir(parents=True, exist_ok=True)
-    fails, warns, lines = [], [], [f"layers: {man_path} (scene {man.get('scene', '?')})"]
+    fails, lines = [], [f"layers: {man_path} (scene {man.get('scene', '?')})"]
     ol = man.get("outline") or {}
     ink = hex_rgb(ol["color"]) if ol.get("color") else None
     min_w = float(a.min_outline or ol.get("width") or 6)
@@ -358,13 +330,6 @@ def cmd_layers(a):
         else:
             if opaque == 0 or (alpha == 0).sum() == 0:
                 fails.append(f"FAIL alpha: {l.get('name')} has {'no opaque' if opaque == 0 else 'no transparent'} pixels")
-        if opaque >= 5000:
-            share, k = layer_flat(arr, alpha)
-            row += f", flat fills {share:.0%} in {k} colours"
-            if share < FLAT_MAJOR:
-                fails.append(f"FAIL flat: {l.get('name')}: {share:.0%} of its pixels in its large colours (at least "
-                             f"{FLAT_MAJOR:.0%}): gradients, texture or pixels copied from the generated image; redraw "
-                             "it as flat fills and outlines (rules/STYLE.md §4)")
         if ink is not None and role in ("element", "character-part") and opaque > 0:
             band = edge_band(alpha, min_w)
             px = arr[band][:, :3].astype(n.float32)
@@ -374,9 +339,6 @@ def cmd_layers(a):
                 fails.append(f"FAIL outline: {l.get('name')}: {on:.0%} of its {min_w:g}-px edge band is the outline colour "
                              f"(at least {OUTLINE_FAIL:.0%}): draw the thick outline into the layer's own pixels "
                              "(rules/STYLE.md §2)")
-            elif on < OUTLINE_WARN:
-                warns.append(f"WARN outline: {l.get('name')}: {on:.0%} of its edge band is the outline colour "
-                             f"(at least {OUTLINE_WARN:.0%} expected; a joint end hidden under another part may explain it)")
         if l.get("meaning") and opaque:
             ys, xs = n.where(alpha >= 128)
             x0, x1, y0, y1 = int(xs.min()), int(xs.max()), int(ys.min()), int(ys.max())
@@ -390,22 +352,15 @@ def cmd_layers(a):
             elif opaque:
                 ys, xs = n.where(alpha >= 128)
                 dmin = float(n.sqrt((xs - pv[0]) ** 2 + (ys - pv[1]) ** 2).min())
-                if dmin > 40:
-                    warns.append(f"WARN pivot: {l.get('name')} pivot {pv} is {dmin:.0f} px from its pixels")
+                row += f", pivot {pv} {dmin:.0f} px from its pixels"
         lines.append(row)
     # composite, holes, hidden parts, drift
     comp = Image.new("RGBA", (W, H), (0, 0, 0, 0))
     above = n.zeros((H, W), bool)
     for l, im, arr, alpha in reversed(loaded):
         if l.get("moves"):
-            mine = alpha >= 250
-            hidden = int((mine & above).sum())
-            near = Image.fromarray((mine * 255).astype(n.uint8)).resize((W // 4, H // 4)).filter(ImageFilter.MaxFilter(7))
-            touches = bool((n.asarray(near.resize((W, H))) > 0)[above & ~mine].any())
-            lines.append(f"  {l.get('name')}: {hidden} px drawn under the layers above")
-            if hidden == 0 and touches:
-                warns.append(f"WARN hidden: {l.get('name')} moves, and nothing of it lies under the layers above; if a "
-                             "part of it is covered in the picture, draw the covered part too (rules/STYLE.md §4)")
+            hidden = int(((alpha >= 250) & above).sum())
+            lines.append(f"  {l.get('name')}: {hidden} px drawn under the layers above (its hidden part)")
         above |= alpha >= 250
     for l, im, arr, alpha in loaded:
         comp.alpha_composite(im)
@@ -427,12 +382,11 @@ def cmd_layers(a):
                     x0, y0, x1, y1 = (int(v / 4) for v in b)
                     keep[max(0, y0):max(0, y1), max(0, x0):max(0, x1)] = False
             drift = float(diff[keep].mean()) if keep.any() else 0.0
-            lines.append(f"composite against reference: mean difference {drift:.1f}")
-            if drift > DRIFT:
-                warns.append(f"WARN drift: the composite differs from the reference by {drift:.1f} (at most {DRIFT:g}): "
-                             "the redraw has moved away from the approved image; look at contact.png")
+            lines.append(f"composite against reference (characters left out): mean difference {drift:.1f}")
         else:
-            warns.append(f"WARN reference: {rp} not found")
+            fails.append(f"FAIL reference: {rp} not found; the manifest's reference is the approved generated image")
+    else:
+        fails.append("FAIL reference: the manifest names no reference (../gen/chosen.png)")
     # contact sheet
     tw, th, pad = 216, 384, 10
     cells = ([("reference", ref_img)] if ref_img is not None else []) + [("composite", comp)] + \
@@ -449,7 +403,7 @@ def cmd_layers(a):
         d.text((x, y + th + 6), str(name)[:34], fill="#FFFFFF")
     sheet.save(out / "contact.png")
     lines.append(f"contact sheet: {out / 'contact.png'}")
-    finish(lines, fails, warns, out / "check.txt")
+    finish(lines, fails, out / "check.txt")
 
 
 def main():
@@ -458,8 +412,7 @@ def main():
     p = sub.add_parser("image")
     p.add_argument("paths", nargs="+")
     p.add_argument("--aspect", default="9:16")
-    p.add_argument("--outline", help="the reel's outline colour (#rrggbb, style/style-sheet.md)")
-    p.add_argument("--min-outline", type=float, default=6.0)
+    p.add_argument("--outline", help="the reel's outline colour (#rrggbb, style/style-sheet.md), for the outline numbers")
     p.add_argument("--out")
     p.set_defaults(fn=cmd_image)
     p = sub.add_parser("sheet")

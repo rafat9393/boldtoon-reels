@@ -56,7 +56,8 @@ description: Build a BoldToon character once and reuse it in every scene and eve
 7. **`manifest.json`** بيدك (الصيغة في رأس `tools/character_lib.py`): المعرّف والاسم والإصدار والوصف الثابت، والحد بلونه وسُمكه، وألوان
    الشخصية، ولكل زاوية الأصل الطبقي وأجزاؤها بترتيبها من الأسفل وأب كل جزء ونقطة ارتكازه [x, y] على اللوحة (المفصل كما تراه في اللقطة)،
    وتعبيراتها بملفاتها، ووضعياتها.
-8. `python3 tools/character_lib.py check characters/<id>` بلا فشل، ثم `python3 tools/character_lib.py sheet characters/<id>` والنظر إلى اللوحة.
+8. `python3 tools/character_lib.py check characters/<id> --parts-only` بلا فشل (الهيكل لم يُبنَ بعد، فلا يُفحص؛ وكل ما عداه يُفحص:
+   الأجزاء، ومفصل كل جزء له أب على الجزء نفسه أو قريب منه، ووضعيات لا تسمّي جزءًا غير موجود، واللوحات المرجعية في `ref/`)، ثم `python3 tools/character_lib.py sheet characters/<id>` والنظر إلى اللوحة.
 
 ## 4. الشخصية في مشهد (المراحل 04 إلى 07)
 
@@ -85,7 +86,7 @@ description: Build a BoldToon character once and reuse it in every scene and eve
    اختياري على شفافية طبقة العينين المغمضتين، يكتبه النموذج (`WORKFLOW.md` §3.2).
 5. **الاختبار**: مفاتيح دوران مؤقتة لكل مفصل ±40°، و`render_preview {"times": [...]}` لوحة واحدة، والنظر إلى كل مفصل: لا فجوة، ولا جزء يظهر
    حيث لا يجب، والحد واحد. ثم وضعيات `manifest.json` واحدة واحدة. ثم تُحذف المفاتيح المؤقتة.
-6. `save_project {"path": "<...>/v1/rig.ecproj"}`، و`rig` في `manifest.json`، و`character_lib.py check` من جديد.
+6. `save_project {"path": "<...>/v1/rig.ecproj"}`، و`rig` في `manifest.json`، و`character_lib.py check` من جديد بلا `--parts-only`: الفحص الكامل، والهيكل المفقود فيه فشل.
 
 ## 6. بعد الاعتماد: Drive والسجل
 
@@ -99,7 +100,7 @@ description: Build a BoldToon character once and reuse it in every scene and eve
 1. مجلد إصدار جديد `v<k+1>` نسخة من السابق، ورفع `version` في `manifest.json`.
 2. لوحة مولّدة للإضافة وحدها، ولوحة الدوران المعتمدة مرجعها («keep everything about her identical»)، بطلبها في `ref/`.
 3. رسم الإضافة وحدها في الأصل الطبقي للزاوية (طبقات جديدة، لا تعديل في القديمة)، ثم التصدير، ثم البيان، ثم الهيكل (§5) للجديد وحده.
-4. `character_lib.py check` و`sheet`، وجولتان، ثم §6.
+4. `character_lib.py check` (كاملًا، بلا `--parts-only`) و`sheet`، وجولتان، ثم §6.
 
 ## 8. الجولات
 
